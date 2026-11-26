@@ -6,7 +6,7 @@
 
 const assert = require('assert');
 const { openDb } = require('../src/db');
-const { findMatch, applyMatch } = require('../src/match');
+const { findMatch, applyMatch, applyFollowHint } = require('../src/match');
 const { signToken, verifyToken, verifyLineSignature } = require('../src/sign');
 const { purgeOldData } = require('../src/retention');
 const { dispatchPostbacks, retryDuePostbacks } = require('../src/postback');
@@ -225,6 +225,42 @@ console.log('— 誤紐づけ防止 / 境界 —');
   const f = addFollow(db, 'flwS3');
   const r = applyMatch(db, f, { tenantId: TENANT, cookieClickId: null, ip: null, nowMs: NOW, windowSec: WINDOW });
   assert.strictEqual(r.matched, false);
+});
+
+// 8.8) 友だち追加の時点の推定（applyFollowHint）: 直前の人のクリックが1種類のリンクだけなら紐づける
+  await check('follow推定: 直前の人のクリックが1種類のリンクなら紐づく', () => {
+  const db = freshDb();
+  addClick(db, { id: 'clk_h1', ip: '1.73.0.1', atMsAgo: 40_000, ua: 'Mozilla/5.0 (iPhone) Instagram' });
+  addClick(db, { id: 'clk_h2', ip: '1.73.0.2', atMsAgo: 20_000, ua: 'Mozilla/5.0 (iPhone) Instagram' });
+  addClick(db, { id: 'clk_meta', ip: '173.252.1.1', atMsAgo: 10_000, ua: 'Mozilla/5.0 (iPhone) Instagram' });
+  const f = addFollow(db, 'flwH1');
+  const r = applyFollowHint(db, f, { tenantId: TENANT, nowMs: NOW, windowSec: 180 });
+  assert.strictEqual(r.matched, true);
+  assert.strictEqual(r.clickId, 'clk_h2', 'MetaのIPを除いた最新の人のクリック');
+  const row = db.prepare("SELECT status, match_method FROM follows WHERE id='flwH1'").get();
+  assert.strictEqual(row.status, 'matched'); assert.strictEqual(row.match_method, 'follow');
+  assert.strictEqual(db.prepare("SELECT matched FROM clicks WHERE id='clk_meta'").get().matched, 0);
+});
+
+  await check('follow推定: 別々のリンクが混ざるときは決めない（pendingのまま）', () => {
+  const db = freshDb();
+  db.prepare("INSERT INTO links (id, tenant_id, name, oa_add_url, media, created_at) VALUES ('lnk_other', ?, 'other', 'https://line.me/R/ti/p/@x', 'web', ?)").run(TENANT, NOW);
+  addClick(db, { id: 'clk_a', ip: '1.73.0.3', atMsAgo: 40_000, ua: 'Mozilla/5.0 (iPhone)' });
+  db.prepare("INSERT INTO clicks (id, tenant_id, link_id, ip, ua, matched, created_at) VALUES ('clk_b', ?, 'lnk_other', '1.73.0.4', 'Mozilla/5.0 (iPhone)', 0, ?)").run(TENANT, NOW - 20_000);
+  const f = addFollow(db, 'flwH2');
+  const r = applyFollowHint(db, f, { tenantId: TENANT, nowMs: NOW, windowSec: 180 });
+  assert.strictEqual(r.matched, false); assert.strictEqual(r.reason, 'mixed_links');
+  assert.strictEqual(db.prepare("SELECT status FROM follows WHERE id='flwH2'").get().status, 'pending');
+});
+
+  await check('follow推定: 窓の外・botだけなら紐づけない', () => {
+  const db = freshDb();
+  addClick(db, { id: 'clk_old2', ip: '1.73.0.5', atMsAgo: 200_000, ua: 'Mozilla/5.0 (iPhone)' });
+  addClick(db, { id: 'clk_bot3', ip: '1.73.0.6', atMsAgo: 5_000, ua: 'facebookexternalhit/1.1' });
+  const f = addFollow(db, 'flwH3');
+  const r = applyFollowHint(db, f, { tenantId: TENANT, nowMs: NOW, windowSec: 180 });
+  assert.strictEqual(r.matched, false);
+  assert.strictEqual(db.prepare("SELECT status FROM follows WHERE id='flwH3'").get().status, 'pending');
 });
 
 // 9) follow時点では推定しない: pendingのままで紐づけは発生しない

@@ -23,4 +23,13 @@ function isBotUa(ua) {
   return BOT_UA_RE.test(s);
 }
 
-module.exports = { isBotUa, BOT_UA_RE };
+/**
+ * Meta（Facebook/Instagram）のサーバーのIPか。
+ * 2026-11-26 BORDERの実測で、UAは人のスマホに見えるのにIPがMetaのデータセンター
+ * （173.252/31.13/69.63/57.141/157.240 など）のクリックが混ざっていた＝広告の事前読み込み。
+ * 人のタップとは見なさない。
+ */
+const META_IP_RE = /^(173\.252|31\.13|69\.63|69\.171|66\.220|57\.141|157\.240|129\.134|179\.60|185\.60|204\.15|102\.132|163\.70|147\.75|185\.89)\./;
+function isMetaIp(ip) { return META_IP_RE.test(String(ip || '')); }
+
+module.exports = { isBotUa, BOT_UA_RE, isMetaIp };

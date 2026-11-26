@@ -1,6 +1,6 @@
 'use strict';
 
-const { isBotUa } = require('./botua');
+const { isBotUa, isMetaIp } = require('./botua');
 
 /**
  * 紐づけ（attribution）ロジック。
@@ -108,4 +108,40 @@ function applyMatch(db, follow, ctx) {
   return tx();
 }
 
-module.exports = { findMatch, applyMatch };
+/**
+ * 友だち追加の時点での推定（あいさつの登録リンクが押されない人向け）。
+ *
+ * 2026-11-26 BORDERの実測: 14日の友だち追加29件のうち claim で紐づいたのは1件。
+ * 登録リンクは追加の1〜5秒後に LINE のプレビュー取得で開かれるだけで、人が押すのは
+ * 数時間〜数日後（30分の窓の外）か、押されない。一方、追加の直前3分に人のクリックが
+ * あったのは16件で、うち14件はリンクが1種類だけだった。
+ *
+ * そこで follow 時に、直前 windowSec 秒の「人のクリック」（bot UA・MetaのIPを除く、未紐づけ）を見て、
+ * **候補のリンクが1種類だけのときに限り** 最新のクリックへ紐づける（method='follow'）。
+ * 複数のリンクが混ざるときは決めない（pending のまま＝後で claim が押されれば従来どおり紐づく）。
+ * @returns {{matched: boolean, clickId?: string, method?: string, reason?: string}}
+ */
+function applyFollowHint(db, follow, ctx) {
+  const { tenantId, nowMs, windowSec } = ctx;
+  const tx = db.transaction(() => {
+    const cands = db.prepare(
+      `SELECT id, link_id, ip, ua FROM clicks
+       WHERE tenant_id = ? AND matched = 0 AND created_at >= ? AND created_at <= ?
+       ORDER BY created_at DESC LIMIT 100`
+    ).all(tenantId, nowMs - windowSec * 1000, nowMs).filter((c) => !isBotUa(c.ua) && !isMetaIp(c.ip));
+    if (!cands.length) return { matched: false, reason: 'no_click' };
+    if (new Set(cands.map((c) => c.link_id)).size > 1) return { matched: false, reason: 'mixed_links' };
+    const pick = cands[0];
+    const upd = db.prepare('UPDATE clicks SET matched = 1 WHERE id = ? AND matched = 0').run(pick.id);
+    if (upd.changes !== 1) return { matched: false, reason: 'race' };
+    const f = db.prepare(
+      `UPDATE follows SET click_id = ?, match_method = 'follow', status = 'matched', matched_at = ?
+       WHERE id = ? AND status = 'pending'`
+    ).run(pick.id, nowMs, follow.id);
+    if (f.changes !== 1) { db.prepare('UPDATE clicks SET matched = 0 WHERE id = ?').run(pick.id); return { matched: false, reason: 'not_pending' }; }
+    return { matched: true, clickId: pick.id, method: 'follow' };
+  });
+  return tx();
+}
+
+module.exports = { findMatch, applyMatch, applyFollowHint };

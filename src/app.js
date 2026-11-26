@@ -11,7 +11,7 @@ const { getIp, escapeHtml } = require('./util');
 const { signToken, verifyToken, verifyLineSignature, verifyForwardToken, newId, sha256hex } = require('./sign');
 const mailer = require('./mailer');
 const linetoken = require('./linetoken');
-const { applyMatch } = require('./match');
+const { applyMatch, applyFollowHint } = require('./match');
 const { deleteLinkCascade } = require('./links');
 const { replyGreeting, replyText, replyMessages, pushMessages, getProfile: lineProfile, getBotInfo, buildTextImageMessages } = require('./line');
 const { dispatchPostbacks } = require('./postback');
@@ -1515,6 +1515,29 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
       // 全員向けステップ配信に登録
       try { steps.enrollFriend(db, { tenantId: tenant.id, lineUserId, media: null }); } catch (e) { logger.error('step enroll error', { err: String((e && e.message) || e) }); }
       newFollowUserIds.push(lineUserId);
+
+      // 友だち追加の時点での推定（登録リンクが押されない人向け。match.js applyFollowHint 参照）。
+      // 直前の人のクリックが1種類のリンクだけなら紐づける。決まらなければ従来どおり claim を待つ。
+      if (config.followHintWindowSec > 0) {
+        try {
+          const follow = db.prepare('SELECT * FROM follows WHERE id = ?').get(followId);
+          const r = applyFollowHint(db, follow, { tenantId: tenant.id, nowMs: Date.now(), windowSec: config.followHintWindowSec });
+          logger.info('follow hint match', { tenant_id: tenant.id, follow_id: followId, matched: !!r.matched, reason: r.reason || null });
+          if (r.matched) {
+            const click = db.prepare('SELECT * FROM clicks WHERE id = ?').get(r.clickId);
+            const link = click ? db.prepare('SELECT * FROM links WHERE id = ?').get(click.link_id) : null;
+            try { friends.addScore(db, tenant.id, lineUserId, 3); } catch (e) { /* noop */ }
+            try { friends.setSource(db, { tenantId: tenant.id, lineUserId, media: link && link.media, linkId: link && link.id }); }
+            catch (e) { logger.error('friend setSource error', { err: String((e && e.message) || e) }); }
+            if (link && link.media) {
+              try { steps.enrollFriend(db, { tenantId: tenant.id, lineUserId, media: link.media }); }
+              catch (e) { logger.error('step enroll (media) error', { err: String((e && e.message) || e) }); }
+            }
+            dispatchPostbacks(db, { tenant, settings, follow, click, link, ip: click && click.ip, ua: click && click.ua, eventSourceUrl: `${config.baseUrl}/webhook` })
+              .catch((e) => logger.error('follow hint postback error', { err: String((e && e.message) || e) }));
+          }
+        } catch (e) { logger.error('follow hint match error', { err: String((e && e.message) || e) }); }
+      }
 
       // 自己申告フロー（新規/通院中の分岐）が有効なら、あいさつに続けて質問を送る
       try {
