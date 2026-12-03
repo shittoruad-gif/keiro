@@ -31,6 +31,7 @@ const identify = require('./identify');
 const richmenu = require('./richmenu');
 const presets = require('./presets');
 const analytics = require('./analytics');
+const clientreports = require('./clientreports');
 const coupons = require('./coupons');
 const birthday = require('./birthday');
 const stampcard = require('./stampcard');
@@ -2877,6 +2878,14 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
   });
   api.get('/analytics/broadcasts', (req, res) => {
     res.json(analytics.getBroadcastStats(db, req.tenant.id));
+  });
+  // 週ごとのレポート（全プラン）。院は必ずログイン中の院（req.tenant）だけ。
+  // 院の番号をURLやクエリで受け取らない＝他院の番号に差し替えても他院の数字は出ない。
+  api.get('/reports/weekly', (req, res) => {
+    const r = clientreports.buildWeeklyReport(db, req.tenant, req.query.week ? String(req.query.week).slice(0, 10) : null);
+    if (r.error) return res.status(r.status || 400).json({ error: r.error });
+    res.set('Cache-Control', 'no-store');
+    res.json(r);
   });
   api.get('/analytics/kpi-targets', (req, res) => {
     res.json(analytics.getKpiTargets(db, req.tenant.id));

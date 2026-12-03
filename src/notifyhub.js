@@ -92,4 +92,19 @@ async function notify(tenant, text, dedupeKey) {
   return { sent: true };
 }
 
-module.exports = { enabled, ensureRecipient, notify };
+/**
+ * 25日の報告の下書きを登録する（POST /drafts）。お客様へはまだ送られない。
+ * 三上様が通知ハブの確認ページでOKを押したときに初めて送られる。
+ * 同じ code＋service＋period は1件だけ（2回目は 409）。
+ * body には数字と店舗単位の事実だけを入れること（個人情報を入れない）。
+ */
+async function submitDraft(body) {
+  if (!enabled()) return { ok: false, status: 0, reason: 'ハブ未設定' };
+  const r = await call('/drafts', 'POST', body);
+  if (!r.ok && r.status !== 409) {
+    logger.warn('通知ハブへの下書き登録に失敗', { status: r.status, body: r.text.slice(0, 200) });
+  }
+  return { ok: r.ok, status: r.status };
+}
+
+module.exports = { enabled, ensureRecipient, notify, submitDraft };

@@ -869,6 +869,34 @@ function migrate(db) {
     sent_at      INTEGER NOT NULL,
     UNIQUE(campaign_id, line_user_id, year)
   );`);
+
+  // お客様レポート（2026-12-03・CODE/お客様レポート_仕様.md）。既存の monthly_reports とは別の表。
+  // 月曜9:00の「今週のレポートができました」を送った記録（1院1週1通・取りこぼしの送り直しに使う）
+  db.exec(`CREATE TABLE IF NOT EXISTS weekly_report_notices (
+    id              TEXT PRIMARY KEY,
+    tenant_id       TEXT NOT NULL,
+    week            TEXT NOT NULL,          -- 対象の週の月曜（日本時間 'YYYY-MM-DD'）
+    status          TEXT NOT NULL,          -- sent / already / no_recipient / error
+    detail          TEXT,                   -- 失敗の理由（本文は入れない）
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    last_attempt_at INTEGER,
+    sent_at         INTEGER,
+    created_at      INTEGER NOT NULL,
+    UNIQUE(tenant_id, week)
+  );`);
+  // 25日の報告の下書きを通知ハブへ登録した記録（1院1期間1件）
+  db.exec(`CREATE TABLE IF NOT EXISTS monthly_report_drafts (
+    id              TEXT PRIMARY KEY,
+    tenant_id       TEXT NOT NULL,
+    period_from     TEXT NOT NULL,          -- 期間の初日（日本時間 'YYYY-MM-DD'）
+    status          TEXT NOT NULL,          -- sent / already / no_recipient / error
+    detail          TEXT,
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    last_attempt_at INTEGER,
+    sent_at         INTEGER,
+    created_at      INTEGER NOT NULL,
+    UNIQUE(tenant_id, period_from)
+  );`);
 }
 
 /**

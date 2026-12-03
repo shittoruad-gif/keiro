@@ -154,6 +154,12 @@ setTimeout(() => { Promise.resolve(require('./linetoken').processTokenRenewals(d
 // 集客スタートの後押し: 連携済みなのに友だちが増えていない院へ掲示のお願いを送る（1日1回）
 guardedInterval('launch-remind', processLaunchReminders, 24 * 3600 * 1000);
 
+// お客様レポート（2026-12-03）: 月曜9:00の週のお知らせ・25日7:00の下書き登録（10分ごとに時刻を判定）。
+// KEIRO_REPORTS_PAUSED=1（または REPORTS_PAUSED=1）で止まる。既存の月次レポート（毎月1日）とは別。
+const clientReports = require('./clientreports');
+const weeklyNoticeTimer = guardedInterval('weekly-report-notice', clientReports.processWeeklyNotices, 10 * 60 * 1000);
+const monthlyDraftTimer = guardedInterval('monthly-report-draft', clientReports.processMonthlyDrafts, 10 * 60 * 1000);
+
 // 課金の照合（1日1回）。UnivaPayの実状態とDBのずれ・無料期間の失効を拾って運営へ通知する。
 // Webhookが届かなかった場合の保険であり、これが無いと「解約済みなのに使えている」
 // 「無料期間が切れたまま誰も気づかない」状態が発生する（2026-08-31に実害を確認）。
@@ -176,6 +182,8 @@ function shutdown(sig) {
   clearInterval(reaskTimer);
   clearInterval(trialTimer);
   clearInterval(reconcileTimer);
+  clearInterval(weeklyNoticeTimer);
+  clearInterval(monthlyDraftTimer);
   server.close(() => {
     try { db.close(); } catch {}
     process.exit(0);
