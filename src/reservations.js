@@ -250,7 +250,7 @@ function renderStaffPage({ tenantName, form, rows: allRows, actionBase, notice, 
     const act = r.paidAt
       ? `<div class="paidline">${fmtTime(r.paidAt)} にお支払い確認
            <form method="POST" action="${actionBase}/answers/${esc(r.id)}/unpaid" onsubmit="return confirm('代未に戻します。よろしいですか？')"><button class="undo">戻す</button></form></div>`
-      : `<form method="POST" action="${actionBase}/answers/${esc(r.id)}/paid" onsubmit="return confirm('${esc(r.name || r.no)} 様（受付番号 ${esc(r.no)}）を代済にします。お客様に「お支払いを確認しました」とLINEが届きます。')"><button class="pay">代済にする</button></form>`;
+      : `<a class="pay" href="${actionBase}/answers/${esc(r.id)}/paid">代済にする</a>`;
     const visit = r.pickedUpAt
       ? `<div class="paidline cameline">${fmtTime(r.pickedUpAt)} に来店（お渡し済み）
            <form method="POST" action="${actionBase}/answers/${esc(r.id)}/notcame" onsubmit="return confirm('来店未に戻します。よろしいですか？')"><button class="undo">戻す</button></form></div>`
@@ -299,7 +299,7 @@ input.s{width:100%;border:1px solid #ddd6cf;border-radius:9px;padding:10px 12px;
 .meta{font-size:13.5px;margin-top:3px;line-height:1.5}.tel a{color:#2f5e9e}.rem{font-size:12px;color:#c0562f}.chg{font-size:12px;color:#2f5e9e}a.edit{display:block;text-align:center;margin-top:8px;font-size:13px;color:#6c6056;border:1px solid #ddd6cf;border-radius:8px;padding:7px;text-decoration:none;background:#fff}
 button.came{display:block;width:100%;margin-top:8px;border:0;background:#2f5e9e;color:#fff;font-size:15px;font-weight:bold;border-radius:8px;padding:10px}
 .paidline.cameline{color:#2f5e9e}
-button.pay{display:block;width:100%;margin-top:9px;border:0;background:#12a15a;color:#fff;font-size:15px;font-weight:bold;border-radius:8px;padding:10px}
+a.pay{display:block;width:100%;margin-top:9px;border:0;background:#12a15a;color:#fff;font-size:15px;font-weight:bold;border-radius:8px;padding:10px;text-align:center;text-decoration:none}
 .paidline{display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:12.5px;color:#12a15a}
 .paidline.cxline{color:#8a8079}
 button.undo{border:1px solid #ddd6cf;background:#fff;color:#8a8079;border-radius:6px;padding:4px 10px;font-size:12px}
@@ -312,7 +312,7 @@ details.ops{background:#fff;border-radius:10px;padding:10px 12px;font-size:13px}
 .op{display:flex;flex-wrap:wrap;gap:2px 10px;padding:8px 0;border-bottom:1px solid #eee7df}.op .ot{color:#8a8079;white-space:nowrap}.op .oa{font-weight:bold}.op .on{flex-basis:100%}.op .od{flex-basis:100%;font-size:12px;color:#8a8079}
 .opnote{font-size:12px;color:#8a8079;line-height:1.6;margin-top:8px}
 .me{font-size:12.5px;color:#6c6056;margin:2px 0 0}.me a{color:#2f5e9e}details.ops+details.ops{margin-top:8px}
-@media print{.me,details.ops,h2.oph,.tabs,input.s,select.d,button,form,a.edit,.card.off{display:none!important}body{background:#fff}}
+@media print{a.pay,.me,details.ops,h2.oph,.tabs,input.s,select.d,button,form,a.edit,.card.off{display:none!important}body{background:#fff}}
 </style></head><body>
 <div class="shop">${esc(tenantName || '')}　スタッフ用</div>
 <h1>${esc(form.title || form.name)}</h1>
@@ -415,6 +415,64 @@ ${items}
 }
 
 /** キャンセルの確かめ画面。押し間違えを防ぐため、一覧から1画面はさむ。 */
+/** 商品名に入っている金額×台数の合計（例：「フレジェ 15cm角 5,720円」×1台）。金額が読めない商品があれば null。 */
+function totalYen(row) {
+  const items = row.items || [];
+  if (!items.length) return null;
+  let sum = 0;
+  for (const it of items) {
+    const m = /([0-9][0-9,]*)円/.exec(String(it.name || ''));
+    if (!m) return null;
+    sum += Number(m[1].replace(/,/g, '')) * (it.qty || 1);
+  }
+  return sum;
+}
+
+/**
+ * 「代済にする」の確かめ画面（2026-12-04 モンテローザ様：お支払いがまだの方に「お支払いを確認しました」が届いた）。
+ * 一覧では、同じケーキ・同じ受け取り日の予約が並ぶ。押したらすぐ確定せず、お名前・内容・合計を大きく出して確かめる。
+ * sameRows = 受け取り日・時間帯・商品が同じ、ほかの有効な代未の予約。
+ */
+function renderPaidPage({ tenantName, row, actionBase, sameRows, ownerEntered }) {
+  const total = totalYen(row);
+  const same = sameRows || [];
+  const lineNote = !row.lineUserId ? 'LINEと結び付いていないご予約です。お客様へのLINEは送りません。'
+    : ownerEntered ? 'お店の方のLINEから入力したご予約です。「お支払いを確認しました」は、お客様ではなく、入力した方のLINEに届きます。'
+      : '押すと、お客様に「お支払いを確認しました」とLINEが届きます。';
+  return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>代済の確かめ</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Hiragino Sans','Helvetica Neue',Arial,sans-serif;background:#f4f2ef;color:#3a342e;padding:14px;max-width:560px;margin:0 auto}
+.shop{font-size:12px;color:#8a8079}h1{font-size:17px;color:#6c6056;margin:4px 0 10px}
+.box{background:#fff;border-radius:12px;padding:16px 14px}
+.no{font-family:Menlo,monospace;font-size:15px;color:#6c6056;margin-bottom:4px}
+.nm{font-weight:bold;font-size:26px;line-height:1.35;margin-bottom:10px;word-break:break-all}
+.meta{font-size:16px;line-height:1.6;margin-top:3px}
+.sum{margin-top:12px;padding-top:10px;border-top:1px solid #eee7df;font-size:15px;color:#6c6056}.sum b{font-size:24px;color:#3a342e;margin-left:6px}
+.warn{background:#fff4d6;color:#7a5200;border:1px solid #ecd28a;border-radius:8px;padding:10px 12px;font-size:14px;margin-top:12px;line-height:1.6}
+.note{font-size:13px;color:#6e655d;margin-top:12px;line-height:1.6}
+button{display:block;width:100%;margin-top:16px;border:0;background:#12a15a;color:#fff;font-size:17px;font-weight:bold;border-radius:9px;padding:14px}
+a.back{display:block;text-align:center;margin-top:12px;font-size:15px;color:#6c6056;border:1px solid #ddd6cf;border-radius:9px;padding:12px;background:#fff;text-decoration:none}
+button .bs{display:block;font-size:13px;font-weight:normal;margin-top:2px}
+</style></head><body>
+<div class="shop">${esc(tenantName || '')}　スタッフ用</div>
+<h1>この方を代済にしますか？</h1>
+<form method="POST" action="${actionBase}/answers/${esc(row.id)}/paid" class="box">
+<div class="no">受付番号 ${esc(row.no)}</div>
+<div class="nm">${esc(row.name || '（お名前なし）')} 様</div>
+<div class="meta">${esc(row.itemText || row.item || '').replace(/\n/g, '<br>')}</div>
+<div class="meta">${esc(row.date)}　${esc(row.time)}</div>
+${total != null ? `<div class="sum">お支払いの合計<b>${total.toLocaleString('ja-JP')}円</b></div>` : ''}
+${same.length ? `<div class="warn">同じ内容のご予約が、ほかに${same.length}件あります（${same.slice(0, 4).map((r) => `${esc(r.name || r.no)} 様`).join('、')}${same.length > 4 ? ' ほか' : ''}）。<br>お名前と受付番号を、お客様の画面とお確かめください。</div>` : ''}
+<div class="note">${lineNote}<br>押し間違えたときは、一覧の「戻す」で代未に戻せます（お客様に届いたLINEは取り消せません）。</div>
+<button>代済にする<span class="bs">お支払いを受け取りました</span></button>
+</form>
+<a class="back" href="${actionBase}">押さずに一覧に戻る</a>
+</body></html>`;
+}
+
 function renderCancelPage({ tenantName, row, actionBase }) {
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
@@ -514,5 +572,5 @@ module.exports = {
   renderStaffPage, renderClosedPage, pickKeys, receiptNo,
   renderEditPage, applyEdit, buildChangedText, isNotOpenYet, qtyOf, itemLinesText,
   markCancelled, unmarkCancelled, buildCancelledText, renderCancelPage,
-  markPickedUp, unmarkPickedUp, logOp, listOps, deviceLabel,
+  markPickedUp, unmarkPickedUp, logOp, listOps, deviceLabel, renderPaidPage, totalYen,
 };

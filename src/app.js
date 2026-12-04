@@ -753,6 +753,20 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
       deviceUrl: `/staff/${encodeURIComponent(req.params.token)}/device?back=${encodeURIComponent(`/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}`)}`,
       actionBase: `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}`, notice }));
   });
+  // 「代済にする」の確かめ画面（押したらすぐ確定しない。お名前・内容・合計を出してから）
+  app.get('/staff/:token/forms/:formId/answers/:answerId/paid', limiter, (req, res) => {
+    const ctx = staffCtx(req);
+    if (!ctx) return res.status(404).send('ページが見つかりません');
+    const row = ctx.data.rows.find((r) => r.id === req.params.answerId);
+    if (!row) return res.status(404).send('ご予約が見つかりません');
+    const base = `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}`;
+    if (row.paidAt || row.cancelledAt) return res.redirect(303, base);
+    const sameRows = ctx.data.rows.filter((r) => r.id !== row.id && !r.cancelledAt && !r.paidAt
+      && r.date === row.date && r.time === row.time && (r.itemText || r.item || '') === (row.itemText || row.item || ''));
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(require('./reservations').renderPaidPage({ tenantName: ctx.t.name, row, actionBase: base, sameRows,
+      ownerEntered: Boolean(row.lineUserId && row.lineUserId === ctx.t.owner_line_user_id) }));
+  });
   app.post('/staff/:token/forms/:formId/answers/:answerId/paid', limiter, async (req, res) => {
     const ctx = staffCtx(req);
     if (!ctx) return res.status(404).send('ページが見つかりません');

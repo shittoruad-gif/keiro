@@ -2549,7 +2549,21 @@ await check('予約一覧の操作の履歴: 代済・戻す・キャンセル�
     assert.ok(html.includes('操作の履歴') && html.includes('代済にした') && html.includes('キャンセルを取り消した') && html.includes('内容を変更した'), '一覧に履歴が出る');
     assert.ok(html.includes(`${a.receipt_no}　坂本 様`) && html.includes('iPhone・'), '受付番号・お名前・端末');
     assert.ok(!html.includes('127.0.0.1') && !html.includes('::1') && !html.includes('Mozilla/5.0'), '画面にIPや端末の細かい情報は出さない');
-    assert.ok(html.includes(`様（受付番号 ${b.receipt_no}）を代済にします`), '代済の確かめに受付番号');
+    assert.ok(html.includes(`href="/staff/${tok}/forms/${f.id}/answers/${b.answer_id}/paid">代済にする</a>`) && !html.includes(`/answers/${b.answer_id}/paid" onsubmit`), '一覧の「代済にする」は確かめの画面へ進む（その場では確定しない）');
+    // 確かめの画面：開いただけでは代済にならない・お名前と合計が出る・同じ内容の予約があれば注意
+    const c1 = ins('武田'); // 香川（b）と同じ内容・代未
+    const pg = await fetch(`${base}/answers/${b.answer_id}/paid`, { headers: H }); const ph = await pg.text();
+    assert.strictEqual(pg.status, 200);
+    assert.strictEqual(db.prepare('SELECT paid_at FROM form_answers WHERE id=?').get(b.answer_id).paid_at, null, '確かめの画面を開いただけでは代済にならない');
+    assert.ok(ph.includes('この方を代済にしますか') && ph.includes('香川 様') && ph.includes(`受付番号 ${b.receipt_no}`) && ph.includes('12月23日（水）'), 'お名前・受付番号・受け取り日');
+    assert.ok(ph.includes('お支払いの合計<b>5,720円</b>'), '合計（金額×台数）');
+    assert.ok(ph.includes('同じ内容のご予約が、ほかに1件あります（武田 様）'), '同じ内容の予約（代未）がほかにあれば注意: ' + (ph.match(/同じ内容[^<]*/) || [''])[0]);
+    assert.ok(ph.includes('LINEと結び付いていないご予約です') && ph.includes('押さずに一覧に戻る'));
+    assert.strictEqual(rsv.totalYen({ items: [{ name: '生クリーム 5号 4,700円', qty: 5 }, { name: 'バスク 3,600円', qty: 1 }] }), 27100);
+    assert.strictEqual(rsv.totalYen({ items: [{ name: 'おまかせ', qty: 1 }] }), null, '金額が読めない商品があれば合計は出さない');
+    const paidPg = await fetch(`${base}/answers/${c1.answer_id}/paid`, { method: 'POST', redirect: 'manual', headers: H });
+    assert.strictEqual(paidPg.status, 303);
+    assert.strictEqual((await fetch(`${base}/answers/${c1.answer_id}/paid`, { redirect: 'manual', headers: H })).status, 303, '代済の方の確かめ画面は一覧へ戻す');
     assert.strictEqual((await fetch(base.replace(tok, 'x'.repeat(24)), { headers: H })).status, 404, '合言葉が違えば履歴も見えない');
     void paidAt;
   } finally { server.close(); }
