@@ -3,7 +3,7 @@
 :root {
   --ink: #1c2530; --ink-2: #47525f; --ink-3: #6f7b87;
   --line: #dfe4e8; --bg: #f3f5f6; --panel: #ffffff;
-  --brand: #0f7a6b; --brand-dark: #0b5a4f; --brand-soft: #eaf5f2;
+  --brand: #0E8388; --brand-dark: #0A6468; --brand-soft: #eaf5f2;
   --warn: #b26a00; --warn-soft: #fff6e6; --danger: #b3402c;
   --radius: 14px;
 }
@@ -170,3 +170,22 @@ button.copy, .copy { background: var(--bg); color: var(--ink-2); font-weight: 50
 body:not([data-nav="home"]) .ask-chips { display: none; }
 body:not([data-nav="home"]) .ask-bar { padding: 10px 12px; margin-bottom: 12px; }
 body:not([data-nav="home"]) .ask-label { font-size: 13px; margin-bottom: 4px; }
+
+/* 色を紹介ページ（keiro.s-toru.com）にそろえる（2026-12-04） */
+:root { --ink: #13343B; --ink-2: #3f5a5c; --ink-3: #6b8482; --line: #dbe6e6; --bg: #F4FAFA; --brand: #0E8388; --brand-dark: #0A6468; --brand-soft: #E3F3F3; --orange: #F39A4A; --orange-dark: #D9781E; }
+body { font-family: "Noto Sans JP", -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Segoe UI", sans-serif; }
+.topbar { background: #fff; }
+.topbar h1 { color: var(--brand); }
+/* ホームの「いまやること」の大きなボタンだけ、紹介ページと同じオレンジで目立たせる */
+#coach-card .coach-next .coach-do { background: linear-gradient(180deg, #FFAD63, var(--orange)); box-shadow: 0 6px 18px rgba(243,154,74,.35); border-radius: 999px; color: #fff; }
+#coach-card .coach-next .coach-do:hover { background: linear-gradient(180deg, #F9A257, var(--orange-dark)); }
+.coach-card { border-color: #a9d8d8; box-shadow: 0 6px 20px rgba(14,42,56,.07); }
+.panel, .kpi, .ask-bar { box-shadow: 0 1px 2px rgba(14,42,56,.04); }
+.kpi-val { color: var(--brand-dark); }
+.panel h2 { border-left-color: var(--brand); }
+
+/* スマホの受信箱：一覧とやり取りを縦に並べ、幅いっぱいに使う */
+@media (max-width: 720px) {
+  #inbox-threads { flex: 1 1 100% !important; min-width: 0 !important; width: 100%; max-height: 300px !important; }
+  #inbox-threads + * { flex: 1 1 100% !important; min-width: 0 !important; }
+}

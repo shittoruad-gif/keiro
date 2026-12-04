@@ -231,7 +231,7 @@ function redeemBox() {
     try {
       const r = await api('/redeem-code', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
       msg.textContent = `適用しました。${r.plan_name}を${fmtDate(r.trial_ends_at)}まで無料でご利用いただけます。`;
-      msg.style.color = '#0f7a6b';
+      msg.style.color = '#0E8388';
       await loadBilling();
     } catch (e) {
       msg.textContent = (e && e.message) ? e.message : 'パスコードを適用できませんでした。';
@@ -1249,7 +1249,7 @@ async function loadRmTaps() {
       const row = el('div', { style: 'display:flex;align-items:center;gap:8px;margin-bottom:4px' });
       row.appendChild(el('span', { style: 'width:130px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', text: `${c.type === 'message' ? '文' : 'リンク'} ${c.label}` }));
       const barWrap = el('div', { style: 'flex:1;height:10px;background:#eef2f0;border-radius:5px;overflow:hidden' });
-      barWrap.appendChild(el('div', { style: `width:${c.taps == null ? 0 : Math.round((c.taps / max) * 100)}%;height:100%;background:#0f7a6b` }));
+      barWrap.appendChild(el('div', { style: `width:${c.taps == null ? 0 : Math.round((c.taps / max) * 100)}%;height:100%;background:#0E8388` }));
       row.appendChild(barWrap);
       row.appendChild(el('span', { style: 'width:70px;text-align:right;font-size:12px;font-weight:700', text: c.taps == null ? '計測対象外' : `${c.taps}回` }));
       body.appendChild(row);
@@ -1477,7 +1477,7 @@ function renderFunnel(data) {
     row.appendChild(el('div', { style: 'width:150px;font-size:12px;color:#42505e;text-align:right;flex-shrink:0', text: FUNNEL_LABELS[s.label] || s.label }));
     const barWrap = el('div', { style: 'flex:1;background:#eef1f4;border-radius:4px;height:22px;position:relative;overflow:hidden' });
     const w = Math.max(Math.round((s.value / max) * 100), s.value > 0 ? 2 : 0);
-    barWrap.appendChild(el('div', { style: `width:${w}%;height:100%;background:linear-gradient(90deg,#0f7a6b,#06c755);border-radius:4px` }));
+    barWrap.appendChild(el('div', { style: `width:${w}%;height:100%;background:linear-gradient(90deg,#0E8388,#06c755);border-radius:4px` }));
     row.appendChild(barWrap);
     const label = fmtInt(s.value) + (rate != null && prev > 0 ? `（${Math.round(rate * 100)}%）` : '');
     row.appendChild(el('div', { style: 'width:110px;font-size:12px;color:#42505e;flex-shrink:0', text: label }));
@@ -1665,7 +1665,7 @@ async function toggleCouponUses(c, rowEl) {
     const rowd = el('div', { style: 'display:flex;align-items:center;gap:8px;font-size:13px' });
     rowd.appendChild(el('span', { style: 'flex:1', text: (u.name || '（名前未取得）') }));
     if (u.used_at) {
-      rowd.appendChild(el('span', { style: 'color:#0f7a6b;font-weight:700', text: '✓ 使用済み ' + fmtDate(u.used_at) }));
+      rowd.appendChild(el('span', { style: 'color:#0E8388;font-weight:700', text: '✓ 使用済み ' + fmtDate(u.used_at) }));
     } else {
       const b = el('button', { class: 'ghost', type: 'button', text: '使用済みにする', style: 'font-size:12px' });
       b.addEventListener('click', async () => {
@@ -1674,7 +1674,7 @@ async function toggleCouponUses(c, rowEl) {
           await api('/coupons/' + c.id + '/mark-used', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ use_id: u.id }) });
           // この行だけ「使用済み」表示に差し替え（テーブル全体は作り直さない）
           rowd.removeChild(b);
-          rowd.appendChild(el('span', { style: 'color:#0f7a6b;font-weight:700', text: '✓ 使用済み' }));
+          rowd.appendChild(el('span', { style: 'color:#0E8388;font-weight:700', text: '✓ 使用済み' }));
         } catch (e) { alert('エラー: ' + e.message); b.disabled = false; b.textContent = '使用済みにする'; }
       });
       rowd.appendChild(b);
@@ -2992,7 +2992,7 @@ function pvControls() {
   const box = document.getElementById('pv-controls');
   box.textContent = '';
   const chip = (label, active, onClick) => {
-    const b = el('button', { type: 'button', style: `border-radius:16px;padding:6px 14px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid ${active ? '#0f7a6b' : '#cfe0da'};background:${active ? '#0f7a6b' : '#fff'};color:${active ? '#fff' : '#41505e'}`, text: label });
+    const b = el('button', { type: 'button', style: `border-radius:16px;padding:6px 14px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid ${active ? '#0E8388' : '#cfe0da'};background:${active ? '#0E8388' : '#fff'};color:${active ? '#fff' : '#41505e'}`, text: label });
     b.addEventListener('click', onClick);
     return b;
   };
@@ -3509,7 +3509,7 @@ function initTableScrollHints() {
 // 絵文字は使わない（印はSVG）。
 // =====================================================================
 const COACH_ICON = {
-  ok: '<svg class="mk" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#0f7a6b"/><path d="M5 9.2l2.6 2.6L13 6.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  ok: '<svg class="mk" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#0E8388"/><path d="M5 9.2l2.6 2.6L13 6.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   todo: '<svg class="mk" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7.5" fill="#fff" stroke="#e08a1e" stroke-width="2"/><circle cx="9" cy="9" r="2.6" fill="#e08a1e"/></svg>',
   warn: '<svg class="mk" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 1.8l7.6 13.4H1.4z" fill="#d9534f"/><rect x="8.1" y="6.2" width="1.8" height="5" rx=".9" fill="#fff"/><circle cx="9" cy="13.1" r="1" fill="#fff"/></svg>',
   info: '<svg class="mk" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#6b7f99"/><rect x="8.1" y="7.6" width="1.8" height="5.6" rx=".9" fill="#fff"/><circle cx="9" cy="5.2" r="1.1" fill="#fff"/></svg>',
