@@ -151,6 +151,10 @@ guardedInterval('line-token', require('./linetoken').processTokenRenewals, 6 * 3
 guardedInterval('payment-remind', require('./payreminder').processPaymentReminders, 15 * 60 * 1000);
 setTimeout(() => { Promise.resolve(require('./linetoken').processTokenRenewals(db)).catch((e) => logger.error('line token renew error', { err: String((e && e.message) || e) })); }, 45 * 1000).unref();
 
+// 見張り（10分ごと）：重なっていそうな予約・お客様からの不安の声を、お店から知らされる前に運営へ（2026-12-04）
+guardedInterval('watch', require('./watch').processWatch, 10 * 60 * 1000);
+setTimeout(() => { Promise.resolve(require('./watch').processWatch(db)).catch((e) => logger.error('watch error', { err: String((e && e.message) || e) })); }, 120 * 1000).unref();
+
 // 集客スタートの後押し: 連携済みなのに友だちが増えていない院へ掲示のお願いを送る（1日1回）
 guardedInterval('launch-remind', processLaunchReminders, 24 * 3600 * 1000);
 

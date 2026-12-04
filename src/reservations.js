@@ -190,8 +190,9 @@ function logOp(db, { tenantId, formId, answerId, action, at, req }) {
   try {
     const ip = req ? String(req.ip || '').replace(/^::ffff:/, '').slice(0, 64) || null : null;
     const ua = req ? String((req.headers && req.headers['user-agent']) || '').slice(0, 200) || null : null;
-    db.prepare('INSERT INTO form_answer_ops (id, tenant_id, form_id, answer_id, action, at, ip, ua) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(newId('fop'), tenantId, formId, answerId, action, at || Date.now(), ip, ua);
+    const dev = (req && req.staffDevice) || null;
+    db.prepare('INSERT INTO form_answer_ops (id, tenant_id, form_id, answer_id, action, at, ip, ua, device_id, staff_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(newId('fop'), tenantId, formId, answerId, action, at || Date.now(), ip, ua, dev ? dev.id : null, dev ? dev.name : null);
   } catch { /* 履歴は補助 */ }
 }
 
@@ -206,9 +207,9 @@ function deviceLabel(ip, ua) {
 
 /** 操作の履歴（新しい順）。 */
 function listOps(db, tenantId, formId, limit = 100) {
-  return db.prepare('SELECT answer_id, action, at, ip, ua FROM form_answer_ops WHERE tenant_id = ? AND form_id = ? ORDER BY at DESC, rowid DESC LIMIT ?')
+  return db.prepare('SELECT answer_id, action, at, ip, ua, staff_name FROM form_answer_ops WHERE tenant_id = ? AND form_id = ? ORDER BY at DESC, rowid DESC LIMIT ?')
     .all(tenantId, formId, limit)
-    .map((o) => ({ answerId: o.answer_id, action: o.action, at: o.at, label: OP_LABEL[o.action] || o.action, device: deviceLabel(o.ip, o.ua) }));
+    .map((o) => ({ answerId: o.answer_id, action: o.action, at: o.at, label: OP_LABEL[o.action] || o.action, device: deviceLabel(o.ip, o.ua), who: o.staff_name || null }));
 }
 
 function fmtTime(ms) {
@@ -217,7 +218,7 @@ function fmtTime(ms) {
 }
 
 /** スタッフ用の一覧画面（スマホ前提）。 */
-function renderStaffPage({ tenantName, form, rows: allRows, actionBase, notice, ops }) {
+function renderStaffPage({ tenantName, form, rows: allRows, actionBase, notice, ops, me, devices, deviceUrl }) {
   // キャンセルの予約は、件数・代済／代未・集計に入れない（「キャンセル」の札で見られる）
   const rows = allRows.filter((r) => !r.cancelledAt);
   const cancelled = allRows.filter((r) => r.cancelledAt);
@@ -240,8 +241,9 @@ function renderStaffPage({ tenantName, form, rows: allRows, actionBase, notice, 
   const byId = {}; for (const r of allRows) byId[r.id] = r;
   const opRows = (ops || []).map((o) => {
     const r = byId[o.answerId];
-    return `<div class="op"><span class="ot">${fmtTime(o.at)}</span><span class="oa">${esc(o.label)}</span><span class="on">${r ? `${esc(r.no)}　${esc(r.name || '（お名前なし）')} 様` : '（一覧にないご予約）'}</span><span class="od">${esc(o.device)}</span></div>`;
+    return `<div class="op"><span class="ot">${fmtTime(o.at)}</span><span class="oa">${esc(o.label)}</span><span class="on">${r ? `${esc(r.no)}　${esc(r.name || '（お名前なし）')} 様` : '（一覧にないご予約）'}</span><span class="od">${o.who ? `${esc(o.who)}（${esc(o.device)}）` : esc(o.device)}</span></div>`;
   }).join('');
+  const devRows = (devices || []).map((d) => `<div class="op"><span class="oa">${esc(d.name)}</span><span class="ot">${esc(deviceLabel(d.ip, d.ua))}</span>${d.revoked_at ? '<span class="b cxl">止めた端末</span>' : ''}${me && d.id === me.id ? '<span class="b came">この端末</span>' : ''}<span class="od">登録 ${fmtTime(d.created_at)}　最後に使った ${d.last_seen_at ? fmtTime(d.last_seen_at) : '—'}</span></div>`).join('');
   const cards = rows.map((r) => {
     const q = esc(`${r.no} ${r.name} ${r.phone} ${r.itemText || r.item} ${r.date} ${r.time}`.toLowerCase());
     const badge = (r.pickedUpAt ? `<span class="b came">来店済</span>` : '') + (r.paidAt ? `<span class="b paid">代済</span>` : `<span class="b unpaid">代未</span>`);
@@ -309,10 +311,12 @@ td.n,th.n{text-align:right;white-space:nowrap}td.nw{white-space:nowrap}.tm{font-
 details.ops{background:#fff;border-radius:10px;padding:10px 12px;font-size:13px}details.ops summary{color:#6c6056;font-weight:bold;cursor:pointer}
 .op{display:flex;flex-wrap:wrap;gap:2px 10px;padding:8px 0;border-bottom:1px solid #eee7df}.op .ot{color:#8a8079;white-space:nowrap}.op .oa{font-weight:bold}.op .on{flex-basis:100%}.op .od{flex-basis:100%;font-size:12px;color:#8a8079}
 .opnote{font-size:12px;color:#8a8079;line-height:1.6;margin-top:8px}
-@media print{details.ops,h2.oph,.tabs,input.s,select.d,button,form,a.edit,.card.off{display:none!important}body{background:#fff}}
+.me{font-size:12.5px;color:#6c6056;margin:2px 0 0}.me a{color:#2f5e9e}details.ops+details.ops{margin-top:8px}
+@media print{.me,details.ops,h2.oph,.tabs,input.s,select.d,button,form,a.edit,.card.off{display:none!important}body{background:#fff}}
 </style></head><body>
 <div class="shop">${esc(tenantName || '')}　スタッフ用</div>
 <h1>${esc(form.title || form.name)}</h1>
+${me ? `<div class="me">この端末：<b>${esc(me.name)}</b> さん${deviceUrl ? `　<a href="${esc(deviceUrl)}">名前を変える</a>` : ''}</div>` : ''}
 <div class="kpi"><div>ご予約<b>${rows.length}</b></div><div class="p">代済<b>${paid}</b></div><div class="u">代未<b>${unpaid}</b></div><div class="c">来店済<b>${came}</b></div></div>
 ${notice ? `<div class="notice">${esc(notice)}</div>` : ''}
 <div class="tabs p"><button class="on" data-f="all">すべて</button><button data-f="0">代未だけ</button><button data-f="1">代済だけ</button>${cancelled.length ? `<button class="cxt" data-f="c">キャンセル${cancelled.length}</button>` : ''}</div>
@@ -324,7 +328,9 @@ ${dates.length > 1 ? `<select class="d" id="d"><option value="">受け取り日�
 <table><tr><th>日にち・時間帯</th><th class="n">${unit === '台' ? '台数' : '件数'}</th>${hasItems ? '<th>内訳</th>' : ''}</tr>${sumRows || '<tr><td colspan="3" class="empty">—</td></tr>'}</table>
 ${ops ? `<h2 class="oph">操作の履歴</h2>
 <details class="ops"><summary>直近${ops.length}件を見る（新しい順）</summary>${opRows || '<div class="empty">まだ操作はありません</div>'}
-<p class="opnote">代済・キャンセル・来店済み・内容の変更を、押した時刻と端末といっしょに残しています。端末の記号（例：iPhone・3F2）が同じなら、同じ端末・同じ回線からの操作です。回線（Wi-Fiと携帯の電波）が変わると記号も変わります。「記録の開始前」は、この履歴を取り始める前の操作です。</p></details>` : ''}
+<p class="opnote">代済・キャンセル・来店済み・内容の変更を、押した時刻・お名前・端末といっしょに残しています。端末の記号（例：iPhone・3F2）が同じなら、同じ端末・同じ回線からの操作です。回線（Wi-Fiと携帯の電波）が変わると記号も変わります。「記録の開始前」は、この履歴を取り始める前の操作です。</p></details>` : ''}
+${devices ? `<details class="ops"><summary>この一覧を使っている端末（${devices.filter((d) => !d.revoked_at).length}台）</summary>${devRows || '<div class="empty">まだ登録はありません</div>'}
+<p class="opnote">新しい端末が登録されると、お店の通知先のLINEへお知らせが届きます。見覚えのない端末は、そのお知らせの中のリンクから止められます。</p></details>` : ''}
 <script>
 (function(){var f='all',g='all',q=document.getElementById('q'),d=document.getElementById('d');
 function ap(){var v=(q.value||'').toLowerCase(),dv=d?d.value:'';document.querySelectorAll('.card').forEach(function(c){

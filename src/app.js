@@ -644,6 +644,90 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
 
   // 回答フォーム公開ページ：/f/:formId（?u=署名付きトークンで友だち自動特定）
   // スタッフ用の予約一覧（代済／代未）。鍵は tenants.staff_token（お客様向けの public_token とは別）。
+  // 予約一覧（スタッフ用）の共通の入口（2026-12-04）:
+  //   - 検索に載せない・端末に保存させない・リンク元を外へ渡さない
+  //   - 初めての端末は、使う方のお名前を登録してから開く（誰が操作したかを履歴に残す）
+  //   - 止めた端末は開けない
+  const sdev = require('./staffdevice');
+  const watch = require('./watch');
+  const staffGateLimiter = createRateLimiter({ windowSec: 60, max: 240 });
+  const staffDeviceLimiter = createRateLimiter({ windowSec: 600, max: 12 });
+  const sendHtml = (res, status, html) => { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.status(status).send(html); };
+  app.use('/staff/:token', staffGateLimiter, (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    const t = req.params.token ? db.prepare('SELECT * FROM tenants WHERE staff_token = ?').get(String(req.params.token)) : null;
+    if (!t) return res.status(404).send('ページが見つかりません');
+    req.staffTenant = t;
+    const dev = sdev.fromReq(db, t.id, req);
+    if (dev && dev.revoked_at) return sendHtml(res, 403, sdev.renderStoppedPage({ tenantName: t.name }));
+    if (dev) { req.staffDevice = dev; sdev.touch(db, dev); return next(); }
+    if (req.path === '/device') return next();
+    const base = `/staff/${encodeURIComponent(req.params.token)}`;
+    if (req.method !== 'GET') { // 登録の印が無いまま操作が届いた：何も変えずに一覧へ戻し、お名前の登録から
+      const m = /^\/forms\/([^/]+)/.exec(req.path);
+      return res.redirect(303, m ? `${base}/forms/${m[1]}` : `${base}/device`);
+    }
+    return sendHtml(res, 200, sdev.renderNamePage({ tenantName: t.name, action: `${base}/device`, back: req.originalUrl }));
+  });
+  const staffBack = (req, v) => { // 戻り先は、この店の予約一覧の中だけ
+    const s2 = String(v || '');
+    return s2.startsWith(`/staff/${encodeURIComponent(req.params.token)}/forms/`) && !/[\r\n\\]/.test(s2) && !s2.includes('//') ? s2.slice(0, 300) : '';
+  };
+  // 新しい端末の知らせ：お店の通知先LINE（無ければメール）と、運営へ
+  function noticeNewDevice(t, dev) {
+    try {
+      const label = require('./reservations').deviceLabel(dev.ip, dev.ua);
+      const url = `${config.baseUrl}/staff-device/stop?t=${encodeURIComponent(sdev.stopToken(dev))}`;
+      const text = `【予約一覧】新しい端末が登録されました\n\nお名前：${dev.name}\n端末：${label}\n時刻：${watch.jst(dev.created_at)}\n\nお店の方でしたら、何もしなくて大丈夫です。\n心当たりがない場合は、下のリンクからこの端末を止められます。\n${url}`;
+      const token = tenantmod.resolveSettings(t).line.channelAccessToken;
+      const mailIt = () => mailer.sendMail({ to: t.email, subject: '[Keiro] 予約一覧に新しい端末が登録されました', text: `${t.name || ''} 様\n\n${text}` })
+        .catch((e) => logger.error('device notice mail error', { err: String((e && e.message) || e) }));
+      if (t.owner_line_user_id && token) {
+        require('./line').pushMessage(token, t.owner_line_user_id, text)
+          .then((r) => { if (!r || r.ok === false) mailIt(); })
+          .catch(() => mailIt());
+      } else mailIt();
+      watch.raiseLater(db, { tenantId: t.id, kind: 'new_device', key: `dev:${dev.id}`, title: '予約一覧に新しい端末が登録されました',
+        lines: [`お名前：${dev.name}`, `端末：${label}`, `時刻：${watch.jst(dev.created_at)}`, 'お店の通知先にも知らせています（心当たりがなければ、お店がリンクから止められます）。'] });
+    } catch (e) { logger.error('device notice error', { err: String((e && e.message) || e) }); }
+  }
+  app.get('/staff/:token/device', (req, res) => {
+    const base = `/staff/${encodeURIComponent(req.params.token)}`;
+    sendHtml(res, 200, sdev.renderNamePage({ tenantName: req.staffTenant.name, action: `${base}/device`, back: staffBack(req, req.query.back),
+      current: req.staffDevice ? req.staffDevice.name : '' }));
+  });
+  app.post('/staff/:token/device', staffDeviceLimiter, express.urlencoded({ extended: false, limit: '8kb' }), (req, res) => {
+    const t = req.staffTenant;
+    const base = `/staff/${encodeURIComponent(req.params.token)}`;
+    const back = staffBack(req, req.body && req.body.back);
+    const r = req.staffDevice ? sdev.rename(db, req.staffDevice, req.body && req.body.name) : sdev.register(db, t.id, req.body && req.body.name, req);
+    if (r.error) {
+      return sendHtml(res, 400, sdev.renderNamePage({ tenantName: t.name, action: `${base}/device`, back, error: r.error, current: req.staffDevice ? req.staffDevice.name : '' }));
+    }
+    if (!req.staffDevice) { sdev.setCookie(res, t.id, r.device.id); noticeNewDevice(t, r.device); }
+    if (back) return res.redirect(303, back);
+    sendHtml(res, 200, '<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>登録しました</title></head><body style="font-family:sans-serif;padding:32px 16px;text-align:center">登録しました。<br>ご予約一覧のリンクを、もう一度開いてください。</body></html>');
+  });
+  // 端末を止める（新しい端末の知らせに入っているリンクから。知らせを受け取った方だけが開ける）
+  const stopPage = (req, res, doStop) => {
+    res.setHeader('Cache-Control', 'no-store'); res.setHeader('Referrer-Policy', 'no-referrer'); res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    const dev = sdev.readStopToken(db, req.query.t);
+    if (!dev) return res.status(404).send('リンクの期限が切れているか、正しくありません');
+    const t = db.prepare('SELECT id, name FROM tenants WHERE id = ?').get(dev.tenant_id) || {};
+    const label = require('./reservations').deviceLabel(dev.ip, dev.ua);
+    if (doStop && sdev.revoke(db, dev)) {
+      logger.info('staff device stopped', { tenant_id: dev.tenant_id, device_id: dev.id });
+      watch.raiseLater(db, { tenantId: dev.tenant_id, kind: 'device_stopped', key: `devstop:${dev.id}`, title: 'お店が、予約一覧の端末を止めました',
+        lines: [`お名前：${dev.name}`, `端末：${label}`, '見覚えのない端末だった可能性があります。お店に事情を確かめ、必要なら予約一覧のURLを作り直してください。'] });
+    }
+    const now = db.prepare('SELECT revoked_at FROM staff_devices WHERE id = ?').get(dev.id);
+    sendHtml(res, 200, sdev.renderStopPage({ tenantName: t.name, device: dev, label, action: `/staff-device/stop?t=${encodeURIComponent(String(req.query.t))}`, done: Boolean(now && now.revoked_at) }));
+  };
+  app.get('/staff-device/stop', limiter, (req, res) => stopPage(req, res, false));
+  app.post('/staff-device/stop', limiter, (req, res) => stopPage(req, res, true));
+
   function staffCtx(req) {
     const t = db.prepare('SELECT * FROM tenants WHERE staff_token = ?').get(String(req.params.token || ''));
     if (!t || !req.params.token) return null;
@@ -665,6 +749,8 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     res.send(rsv.renderStaffPage({ tenantName: ctx.t.name, form: ctx.data.form, rows: ctx.data.rows, ops: rsv.listOps(db, ctx.t.id, req.params.formId),
+      me: req.staffDevice || null, devices: sdev.list(db, ctx.t.id),
+      deviceUrl: `/staff/${encodeURIComponent(req.params.token)}/device?back=${encodeURIComponent(`/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}`)}`,
       actionBase: `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}`, notice }));
   });
   app.post('/staff/:token/forms/:formId/answers/:answerId/paid', limiter, async (req, res) => {
@@ -681,7 +767,10 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
         const token = tenantmod.resolveSettings(ctx.t).line.channelAccessToken;
         if (token) {
           const r = await require('./line').pushMessage(token, row.lineUserId, rsv.buildPaidText(row));
-          if (r && r.ok === false) logger.warn('paid notice push failed', { tenant_id: ctx.t.id, http_status: r.http_status });
+          if (r && r.ok === false) {
+            logger.warn('paid notice push failed', { tenant_id: ctx.t.id, http_status: r.http_status });
+            watch.raiseLater(db, { tenantId: ctx.t.id, kind: 'push_failed', key: `pushfail:paid:${row.id}`, title: 'お客様への「お支払いを確認しました」が送れませんでした', lines: [`受付番号：${row.no}`, `LINEの応答：${r.http_status}`, '代済の印は付いています。お客様には届いていません。'] });
+          }
         }
       } catch (e) { logger.warn('paid notice error', { err: String((e && e.message) || e) }); }
     }
@@ -692,7 +781,12 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     if (!ctx) return res.status(404).send('ページが見つかりません');
     const row = ctx.data.rows.find((r) => r.id === req.params.answerId);
     if (!row) return res.status(404).send('ご予約が見つかりません');
-    if (require('./reservations').unmarkPaid(db, ctx.t.id, row.id) && row.paidAt) require('./reservations').logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'unpaid', req });
+    if (require('./reservations').unmarkPaid(db, ctx.t.id, row.id) && row.paidAt) {
+      require('./reservations').logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'unpaid', req });
+      watch.raiseLater(db, { tenantId: ctx.t.id, kind: 'undo', key: `undo:unpaid:${row.id}:${row.paidAt}`, title: '代済が取り消されました（押し間違いの可能性）',
+        lines: [`受付番号：${row.no}`, `代済にした時刻：${watch.jst(row.paidAt)}`, `取り消した方：${req.staffDevice ? req.staffDevice.name : '—'}`,
+          row.lineUserId ? 'お客様には、すでに「お支払いを確認しました」のLINEが届いています。お店がお客様へ一言伝えたか確かめてください。' : 'お客様へのLINEは送られていません（LINEと結び付いていないご予約）。'] });
+    }
     res.redirect(303, `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}?undone=${encodeURIComponent(row.no)}`);
   });
 
@@ -742,7 +836,10 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
         const token = tenantmod.resolveSettings(ctx.t).line.channelAccessToken;
         if (token) {
           const r = await require('./line').pushMessage(token, row.lineUserId, rsv.buildCancelledText(row));
-          if (r && r.ok === false) logger.warn('cancel notice push failed', { tenant_id: ctx.t.id, http_status: r.http_status });
+          if (r && r.ok === false) {
+            logger.warn('cancel notice push failed', { tenant_id: ctx.t.id, http_status: r.http_status });
+            watch.raiseLater(db, { tenantId: ctx.t.id, kind: 'push_failed', key: `pushfail:cancel:${row.id}`, title: 'お客様への「キャンセルを承りました」が送れませんでした', lines: [`受付番号：${row.no}`, `LINEの応答：${r.http_status}`] });
+          }
           else notified = 1;
         }
       } catch (e) { logger.warn('cancel notice error', { err: String((e && e.message) || e) }); }
@@ -754,7 +851,11 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     if (!ctx) return res.status(404).send('ページが見つかりません');
     const row = ctx.data.rows.find((r) => r.id === req.params.answerId);
     if (!row) return res.status(404).send('ご予約が見つかりません');
-    if (require('./reservations').unmarkCancelled(db, ctx.t.id, row.id) && row.cancelledAt) require('./reservations').logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'uncancel', req });
+    if (require('./reservations').unmarkCancelled(db, ctx.t.id, row.id) && row.cancelledAt) {
+      require('./reservations').logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'uncancel', req });
+      watch.raiseLater(db, { tenantId: ctx.t.id, kind: 'undo', key: `undo:uncancel:${row.id}:${row.cancelledAt}`, title: 'キャンセルが取り消されました（押し間違いの可能性）',
+        lines: [`受付番号：${row.no}`, `キャンセルにした時刻：${watch.jst(row.cancelledAt)}`, `取り消した方：${req.staffDevice ? req.staffDevice.name : '—'}`, 'キャンセルのLINEがお客様に届いていた場合は、お店から一言が要ります。'] });
+    }
     res.redirect(303, `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}?uncancelled=${encodeURIComponent(row.no)}`);
   });
 
@@ -795,7 +896,10 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
         const token = tenantmod.resolveSettings(ctx.t).line.channelAccessToken;
         if (token) {
           const r = await require('./line').pushMessage(token, result.row.lineUserId, rsv.buildChangedText(result.row));
-          if (r && r.ok === false) logger.warn('change notice push failed', { tenant_id: ctx.t.id, http_status: r.http_status });
+          if (r && r.ok === false) {
+            logger.warn('change notice push failed', { tenant_id: ctx.t.id, http_status: r.http_status });
+            watch.raiseLater(db, { tenantId: ctx.t.id, kind: 'push_failed', key: `pushfail:change:${req.params.answerId}:${Date.now()}`, title: 'お客様への「内容を変更しました」が送れませんでした', lines: [`受付番号：${row0.no}`, `LINEの応答：${r.http_status}`] });
+          }
           else notified = 1;
         }
       } catch (e) { logger.warn('change notice error', { err: String((e && e.message) || e) }); }
@@ -848,6 +952,8 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     // 同じ送信がもう一度届いたとき：回答は増やさず、お客様・お店へのお知らせも送らない
     if (result && result.duplicate) {
       logger.info('form duplicate submit ignored', { form_id: f.id, receipt_no: result.receipt_no });
+      require('./watch').raiseLater(db, { tenantId: f.tenant_id, kind: 'dup_blocked', key: `dupblock:${result.answer_id}:${new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10)}`,
+        title: '同じ送信がもう一度届いたので、止めました', lines: [`フォーム：${f.title || f.name}`, `受付番号：${result.receipt_no}`, '予約は増えていません。お客様・お店へのお知らせも送っていません（歯止めが働いた記録です）。'] });
       return res.redirect(303, doneUrl(Boolean(result.line_user_id)));
     }
     // 広告の成果としてMetaへ（フォームに設定がある場合だけ・失敗しても回答の受け付けは止めない）2026-10-06
@@ -869,7 +975,12 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
         const text = forms.buildConfirmText(form, result);
         pushed = true;
         require('./line').pushMessage(token, result.line_user_id, text)
-          .then((r) => { if (!r.ok) logger.warn('form confirm push failed', { form_id: form.id, http_status: r.http_status }); })
+          .then((r) => {
+            if (r.ok) return;
+            logger.warn('form confirm push failed', { form_id: form.id, http_status: r.http_status });
+            require('./watch').raiseLater(db, { tenantId: form.tenant_id, kind: 'push_failed', key: `pushfail:confirm:${result.answer_id}`, title: 'お客様への受付のLINEが送れませんでした',
+              lines: [`フォーム：${form.title || form.name}`, `受付番号：${result.receipt_no}`, `LINEの応答：${r.http_status}`, '予約は入っています。お客様には受付の文が届いていません。'] });
+          })
           .catch((e) => logger.error('form confirm push error', { err: String((e && e.message) || e) }));
       }
     }

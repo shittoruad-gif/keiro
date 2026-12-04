@@ -2526,6 +2526,13 @@ await check('予約一覧の操作の履歴: 代済・戻す・キャンセル�
   try {
     const base = `http://127.0.0.1:${server.address().port}/staff/${tok}/forms/${f.id}`;
     const H = { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 'Content-Type': 'application/x-www-form-urlencoded' };
+    // 名前を登録していない端末からの操作は、何も変えずに一覧へ戻す
+    const r0 = await fetch(`${base}/answers/${a.answer_id}/paid`, { method: 'POST', redirect: 'manual', headers: H });
+    assert.strictEqual(r0.status, 303); assert.ok(r0.headers.get('location').endsWith(`/forms/${f.id}`));
+    assert.strictEqual(db.prepare('SELECT paid_at FROM form_answers WHERE id=?').get(a.answer_id).paid_at, null, '登録していない端末では代済にならない');
+    const reg = await fetch(`${base.replace(/\/forms\/.*/, '')}/device`, { method: 'POST', redirect: 'manual', headers: H, body: new URLSearchParams({ name: '岡田', back: `/staff/${tok}/forms/${f.id}` }).toString() });
+    assert.strictEqual(reg.status, 303);
+    H.Cookie = reg.headers.get('set-cookie').split(';')[0];
     const post = (p, body) => fetch(`${base}/answers/${p}`, { method: 'POST', redirect: 'manual', headers: H, body: body || '' });
     assert.strictEqual((await post(`${a.answer_id}/paid`)).status, 303);
     assert.strictEqual((await post(`${a.answer_id}/paid`)).status, 303); // 二度押し
@@ -2537,12 +2544,13 @@ await check('予約一覧の操作の履歴: 代済・戻す・キャンセル�
     assert.deepStrictEqual(ops.map((o) => o.action).reverse(), ['paid', 'unpaid', 'came', 'notcame', 'cancel', 'uncancel', 'edit'], '変わったときだけ1件ずつ残る: ' + ops.map((o) => o.action).join(','));
     assert.ok(ops.every((o) => /^iPhone・[0-9A-F]{3}$/.test(o.device)), '端末つき');
     const paidAt = db.prepare("SELECT at FROM form_answer_ops WHERE action='paid'").get().at;
-    const html = await (await fetch(base)).text();
+    const html = await (await fetch(base, { headers: H })).text();
+    assert.ok(html.includes('岡田（iPhone・') && ops.every((o) => o.who === '岡田'), '履歴にお名前が残る');
     assert.ok(html.includes('操作の履歴') && html.includes('代済にした') && html.includes('キャンセルを取り消した') && html.includes('内容を変更した'), '一覧に履歴が出る');
     assert.ok(html.includes(`${a.receipt_no}　坂本 様`) && html.includes('iPhone・'), '受付番号・お名前・端末');
     assert.ok(!html.includes('127.0.0.1') && !html.includes('::1') && !html.includes('Mozilla/5.0'), '画面にIPや端末の細かい情報は出さない');
     assert.ok(html.includes(`様（受付番号 ${b.receipt_no}）を代済にします`), '代済の確かめに受付番号');
-    assert.strictEqual((await fetch(base.replace(tok, 'x'.repeat(24)))).status, 404, '合言葉が違えば履歴も見えない');
+    assert.strictEqual((await fetch(base.replace(tok, 'x'.repeat(24)), { headers: H })).status, 404, '合言葉が違えば履歴も見えない');
     void paidAt;
   } finally { server.close(); }
 
@@ -2565,6 +2573,128 @@ await check('予約一覧の操作の履歴: 代済・戻す・キャンセル�
     assert.strictEqual(rsv.listOps(d, TENANT, g.id).filter((r) => r.action === 'cancel').length, 1, 'あとからの操作は写しと重ならない');
     d.close();
   } finally { for (const e of ['', '-wal', '-shm']) { try { fs.unlinkSync(file + e); } catch { /* なし */ } } }
+});
+
+await check('予約一覧を使う端末: 初回はお名前の登録・新しい端末はお店と運営へ知らせる・知らせのリンクで止められる・止めた端末は開けない（2026-12-04）', async () => {
+  const rsv = require('../src/reservations');
+  const sdev = require('../src/staffdevice');
+  const config = require('../src/config');
+  const { createApp } = require('../src/app');
+  const db = freshDb();
+  db.prepare("UPDATE tenants SET line_channel_access_token='tok', owner_line_user_id='Uowner' WHERE id=?").run(TENANT);
+  const f = forms.createForm(db, TENANT, { name: 'xmasg', title: 'クリスマスケーキのご予約', fields: [
+    { label: 'お名前', type: 'text', required: true }, { label: '受け取り日', type: 'radio', options: ['12月23日（水）'], required: true } ] });
+  const a = forms.submitAnswer(db, { ...f, fields: f.fields }, { q0: '坂本', q1: '12月23日（水）' }, null);
+  const tok = rsv.ensureStaffToken(db, TENANT);
+  const line = require('../src/line'); const savedPush = line.pushMessage; const sent = [];
+  line.pushMessage = async (tk, uid, text) => { sent.push({ uid, text: String(text) }); return { ok: true }; };
+  const server = createApp(db).listen(0);
+  try {
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const list = `/staff/${tok}/forms/${f.id}`;
+    const UA = { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8)' };
+    const first = await fetch(origin + list, { headers: UA });
+    const fh = await first.text();
+    assert.ok(first.status === 200 && fh.includes('お名前を入れてください') && !fh.includes('坂本'), '初めての端末には、予約を見せずにお名前の登録を出す');
+    assert.strictEqual(first.headers.get('referrer-policy'), 'no-referrer'); assert.ok(/noindex/.test(first.headers.get('x-robots-tag')) && first.headers.get('cache-control') === 'no-store');
+    const form = (b) => ({ method: 'POST', redirect: 'manual', headers: { ...UA, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(b).toString() });
+    assert.strictEqual((await fetch(`${origin}/staff/${tok}/device`, form({ name: '   ', back: list }))).status, 400, '空のお名前は登録しない');
+    const reg = await fetch(`${origin}/staff/${tok}/device`, form({ name: ' <b>岡田</b>  店長 ', back: 'https://evil.example/x' }));
+    assert.strictEqual(reg.status, 200, '戻り先がこの店の一覧でなければ、そこへは飛ばさない');
+    const cookie = reg.headers.get('set-cookie');
+    assert.ok(/keiro_sd=/.test(cookie) && /HttpOnly/i.test(cookie) && /Path=\/staff/i.test(cookie) && /SameSite=Lax/i.test(cookie), '印はHttpOnly・/staff だけ');
+    const C = { ...UA, Cookie: cookie.split(';')[0] };
+    const dev = db.prepare('SELECT * FROM staff_devices WHERE tenant_id=?').get(TENANT);
+    assert.strictEqual(dev.name, 'b岡田/b 店長', 'お名前から記号を外す');
+    await new Promise((r) => setTimeout(r, 60));
+    const own = sent.filter((x) => x.uid === 'Uowner');
+    assert.ok(own.length === 1 && own[0].text.includes('新しい端末が登録されました') && own[0].text.includes('Android・') && own[0].text.includes('/staff-device/stop?t='), 'お店の通知先へ、止めるリンクつきで知らせる');
+    assert.ok(db.prepare("SELECT 1 FROM ops_alerts WHERE kind='new_device'").get(), '運営への知らせを残す');
+    const page = await (await fetch(origin + list, { headers: C })).text();
+    assert.ok(page.includes('坂本') && page.includes('この端末：<b>b岡田/b 店長</b>') && page.includes('この一覧を使っている端末（1台）'), '登録後は一覧が開く');
+    // 名前を変える（知らせは増えない）
+    assert.strictEqual((await fetch(`${origin}/staff/${tok}/device`, { ...form({ name: 'レジのiPad', back: list }), headers: { ...C, 'Content-Type': 'application/x-www-form-urlencoded' } })).status, 303);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.strictEqual(db.prepare('SELECT name FROM staff_devices WHERE id=?').get(dev.id).name, 'レジのiPad');
+    assert.strictEqual(sent.filter((x) => x.uid === 'Uowner').length, 1);
+    // 別の店の印・改ざんした印は通らない
+    const forged = `keiro_sd=${signToken(config.secret, { d: dev.id, t: 'tnt_other', iat: Date.now() })}`;
+    assert.ok((await (await fetch(origin + list, { headers: { ...UA, Cookie: forged } })).text()).includes('お名前を入れてください'));
+    assert.ok((await (await fetch(origin + list, { headers: { ...UA, Cookie: C.Cookie + 'x' } })).text()).includes('お名前を入れてください'));
+    // 知らせのリンクから止める
+    const stopUrl = own[0].text.match(/(\/staff-device\/stop\?t=\S+)/)[1];
+    assert.strictEqual((await fetch(`${origin}/staff-device/stop?t=bogus`)).status, 404);
+    const sp = await (await fetch(origin + stopUrl)).text();
+    assert.ok(sp.includes('この端末を止めますか') && sp.includes('レジのiPad'));
+    assert.strictEqual(db.prepare('SELECT revoked_at FROM staff_devices WHERE id=?').get(dev.id).revoked_at, null, '開いただけでは止まらない');
+    assert.ok((await (await fetch(origin + stopUrl, { method: 'POST' })).text()).includes('この端末を止めました'));
+    const blocked = await fetch(origin + list, { headers: C });
+    assert.ok(blocked.status === 403 && !(await blocked.text()).includes('坂本'), '止めた端末では一覧が開けない');
+    const bp = await fetch(`${origin}${list}/answers/${a.answer_id}/paid`, { method: 'POST', redirect: 'manual', headers: C });
+    assert.strictEqual(bp.status, 403); assert.strictEqual(db.prepare('SELECT paid_at FROM form_answers WHERE id=?').get(a.answer_id).paid_at, null, '止めた端末では代済にできない');
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(db.prepare("SELECT 1 FROM ops_alerts WHERE kind='device_stopped'").get());
+    assert.strictEqual(sdev.register(db, TENANT, 'x'.repeat(50), { headers: {} }).device.name.length, 20, 'お名前は20文字まで');
+  } finally { server.close(); line.pushMessage = savedPush; }
+});
+
+await check('見張り: 重なっていそうな予約・お客様の不安の声・代済の取り消し・送れなかったLINEを運営へ（同じ内容は一度だけ・お名前は入れない）（2026-12-04）', async () => {
+  const watch = require('../src/watch');
+  const rsv = require('../src/reservations');
+  const config = require('../src/config');
+  const db = freshDb();
+  db.prepare("UPDATE tenants SET name='洋菓子店', owner_line_user_id='Uowner' WHERE id=?").run(TENANT);
+  const f = forms.createForm(db, TENANT, { name: 'xmasw', title: 'クリスマスケーキのご予約', fields: [
+    { label: 'お名前', type: 'text', required: true }, { label: '電話番号', type: 'text', required: true },
+    { label: '生クリーム 5号 4,700円', type: 'qty', options: ['1台', '5台'], required: false }, { label: '生クリーム 4号 3,760円', type: 'qty', options: ['1台'], required: false },
+    { label: '受け取り日', type: 'radio', options: ['12月24日（木）', '12月25日（金）'], required: true },
+    { label: '受け取り時間帯', type: 'radio', options: ['16:00〜18:00'], required: true } ] });
+  const form = { ...f, fields: f.fields };
+  const tk = (u) => signToken(config.secret, { t: TENANT, u, iat: Date.now() });
+  const ins = (n, ph, q5, q4, d, u, at) => { const r = forms.submitAnswer(db, form, { q0: n, q1: ph, q2: q5, q3: q4, q4: d, q5: '16:00〜18:00', _k: 'k' + Math.random().toString(36).slice(2) }, u ? tk(u) : null); db.prepare('UPDATE form_answers SET created_at=? WHERE id=?').run(at, r.answer_id); return r; };
+  const T0 = Date.parse('2026-11-30T10:25:00+09:00');
+  const k1 = ins('法人A', '086-000-1114', '5台', '1台', '12月24日（木）', 'Ukai', T0);
+  const k2 = ins('法人A', '086-000-1114', '5台', '', '12月24日（木）', 'Ukai', T0 + 31000);   // 31秒後・中身が少し違う → 知らせる
+  ins('河本', '090-1', '1台', '', '12月24日（木）', 'Ukawa', T0); ins('河本', '090-1', '1台', '', '12月25日（金）', 'Ukawa', T0 + 240000); // 別の受け取り日 → 知らせない
+  const s1 = ins('時末', '090-2', '1台', '', '12月25日（金）', 'Utoki', T0); const s2 = ins('時末', '090-2', '1台', '', '12月25日（金）', 'Utoki', T0 + 3 * 3600000); // 中身が同じ → 知らせる
+  ins('電話の方', '090-3333-4444', '1台', '', '12月24日（木）', 'Uowner', T0); const p2 = ins('電話の方', '090 3333 4444', '1台', '', '12月24日（木）', 'Uowner', T0 + 86400000); // 店が代わりに入力：電話番号で見る → 知らせる
+  ins('別の方', '090-5555-6666', '1台', '', '12月24日（木）', 'Uowner', T0);                    // 店が入力した別の方 → 知らせない
+  const cx = ins('取消', '090-7', '1台', '', '12月24日（木）', 'Ucx', T0); ins('取消', '090-7', '1台', '', '12月24日（木）', 'Ucx', T0 + 1000); rsv.markCancelled(db, TENANT, cx.answer_id, T0 + 2000); // 片方キャンセル済み → 知らせない
+  const out = []; const mails = [];
+  const opts = { now: T0 + 2 * 86400000, notifyOps: async (t) => { out.push(t); return { ok: true }; }, sendMail: async (m) => { mails.push(m); return { ok: true }; } };
+  const r1 = await watch.scanDuplicates(db, opts);
+  assert.strictEqual(r1.raised, 3, '知らせるのは3組: ' + out.map((x) => x.split('\n')[3]).join(' / '));
+  assert.ok(out.some((x) => x.includes(k1.receipt_no) && x.includes(k2.receipt_no) && x.includes('31秒')), '31秒差で中身が違う組');
+  assert.ok(out.some((x) => x.includes(s1.receipt_no) && x.includes(s2.receipt_no) && x.includes('すべて同じ')));
+  assert.ok(out.some((x) => x.includes(p2.receipt_no)), 'お店が代わりに入れた予約は電話番号で見る');
+  assert.ok(out.every((x) => x.includes('お店：洋菓子店') && !/法人A|時末|電話の方|086-000|090-/.test(x)), '知らせにお名前・電話番号を入れない');
+  assert.strictEqual((await watch.scanDuplicates(db, opts)).raised, 0, '同じ組は二度知らせない');
+  assert.strictEqual(db.prepare("SELECT COUNT(*) c FROM ops_alerts WHERE sent_via='line'").get().c, 3);
+
+  // お客様からの文
+  const now = Date.now();
+  const say = (txt, ago) => db.prepare("INSERT INTO inbox_messages (id, tenant_id, line_user_id, direction, text, read, created_at) VALUES (?, ?, 'Ux', 'in', ?, 0, ?)").run('ibx_' + Math.random().toString(36).slice(2), TENANT, txt, now - ago);
+  say('クリスマスケーキ予約', 5000); say('キャンセル', 4000); say('ありがとうございました。当日よろしくお願いします', 3500);
+  say('一応確認ですけど、クリスマスケーキ一台だけしか今のところ予約してませんが合っていますか？', 3000);
+  say('支払っていないのに、お支払いを確認しましたと届きました', 2000); say('１台はキャンセルしてください。', 1000);
+  say('三日前の、身に覚えのない予約', 3 * 86400000);
+  out.length = 0;
+  const r2 = await watch.scanInbox(db, { ...opts, now });
+  assert.strictEqual(r2.raised, 3, 'ボタンの言葉・お礼・古い文は拾わない: ' + out.length);
+  assert.ok(out.every((x) => x.includes('確かめたほうがよさそうな文')) && out.some((x) => x.includes('支払っていないのに')));
+  say('やっぱり間違えて２回押したかもしれません', -1000);
+  assert.strictEqual((await watch.scanInbox(db, { ...opts, now: now + 5000 })).raised, 1, '次の回は新しい文だけ');
+
+  // LINEが届かなければ運営のメールへ／同じ内容は一度だけ／1日の上限
+  const savedOp = config.operator.email; config.operator.email = 'ops@test.example';
+  try {
+    const o2 = { notifyOps: async () => ({ ok: false, skipped: true }), sendMail: async (m) => { mails.push(m); return { ok: true }; } };
+    const a1 = await watch.raise(db, { tenantId: TENANT, kind: 'undo', key: 'undo:x', title: '代済が取り消されました（押し間違いの可能性）', lines: ['受付番号：ABC123'] }, o2);
+    assert.ok(a1.raised && a1.via === 'mail' && mails.length === 1 && mails[0].to === 'ops@test.example' && mails[0].subject.includes('代済が取り消されました'));
+    assert.strictEqual((await watch.raise(db, { tenantId: TENANT, kind: 'undo', key: 'undo:x', title: 't', lines: [] }, o2)).raised, false);
+    for (let i = 0; i < watch.DAILY_CAP + 3; i++) await watch.raise(db, { tenantId: TENANT, kind: 'test', key: 'cap:' + i, title: 't', lines: [] }, o2);
+    assert.ok(db.prepare("SELECT COUNT(*) c FROM ops_alerts WHERE sent_at IS NULL AND kind='test'").get().c >= 3, '1日の上限を超えた分は、表に残すだけ');
+  } finally { config.operator.email = savedOp; }
 });
 
 await check('お渡し当日の「来店済み」: LINEは送らず印を付ける・来店未／来店済と受け取り日で絞れる・戻せる・キャンセルには付かない（2026-11-12 岡田さん）', async () => {

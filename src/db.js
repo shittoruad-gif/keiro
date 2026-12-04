@@ -199,6 +199,29 @@ CREATE TABLE IF NOT EXISTS form_answer_ops (
   ua         TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_form_answer_ops_form ON form_answer_ops(form_id, at);
+-- 予約一覧を使う端末（使う方のお名前つき）。誰が操作したかを残し、見覚えのない端末を止められるようにする（2026-12-04）
+CREATE TABLE IF NOT EXISTS staff_devices (
+  id           TEXT PRIMARY KEY,
+  tenant_id    TEXT NOT NULL,
+  name         TEXT NOT NULL,             -- 使う方のお名前（お店の方が自分で入れる）
+  ua           TEXT,
+  ip           TEXT,                      -- 登録したときのもの。画面には出さない
+  created_at   INTEGER NOT NULL,
+  last_seen_at INTEGER,
+  revoked_at   INTEGER                    -- 止めた時刻（null=使える）
+);
+CREATE INDEX IF NOT EXISTS idx_staff_devices_tenant ON staff_devices(tenant_id);
+-- 見張りの知らせ（運営あて）。同じ内容は二度知らせない
+CREATE TABLE IF NOT EXISTS ops_alerts (
+  id         TEXT PRIMARY KEY,
+  tenant_id  TEXT,
+  kind       TEXT NOT NULL,
+  dedupe_key TEXT NOT NULL UNIQUE,
+  text       TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  sent_at    INTEGER,
+  sent_via   TEXT                         -- line | mail（null=まだ・上限で見送り）
+);
 CREATE TABLE IF NOT EXISTS form_payment_reminders (
   id          TEXT PRIMARY KEY,
   tenant_id   TEXT NOT NULL,
@@ -810,6 +833,8 @@ function migrate(db) {
   addCol('form_answers', 'picked_up_at', 'picked_up_at INTEGER'); // お渡し当日に「来店済み」にした時刻（null=来店未）
   addCol('form_answers', 'submit_key', 'submit_key TEXT');       // 同じ送信の重複を見分ける印（画面ごとの合言葉＋中身の要約）。再読み込みで同じ予約が二重に入らないようにする
   db.exec('CREATE INDEX IF NOT EXISTS idx_form_answers_submit_key ON form_answers(form_id, submit_key)');
+  addCol('form_answer_ops', 'device_id', 'device_id TEXT');   // 操作した端末（staff_devices.id）
+  addCol('form_answer_ops', 'staff_name', 'staff_name TEXT'); // そのときのお名前（あとで名前を変えても、履歴は押したときのまま）
   // 履歴を取り始める前の操作も、残っている時刻から履歴に写す（足すだけ・何度流しても同じ）
   for (const [action, col] of [['paid', 'paid_at'], ['cancel', 'cancelled_at'], ['came', 'picked_up_at']]) {
     db.exec(`INSERT OR IGNORE INTO form_answer_ops (id, tenant_id, form_id, answer_id, action, at, ip, ua)
