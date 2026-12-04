@@ -187,6 +187,18 @@ CREATE TABLE IF NOT EXISTS form_answer_changes (
   after_json  TEXT NOT NULL,
   changed_at  INTEGER NOT NULL
 );
+-- 予約一覧での操作の履歴（代済・キャンセル・来店済みなど）。いつ・どの予約に・何をしたか・どの端末かを後から確かめるため（2026-12-04）
+CREATE TABLE IF NOT EXISTS form_answer_ops (
+  id         TEXT PRIMARY KEY,
+  tenant_id  TEXT NOT NULL,
+  form_id    TEXT NOT NULL,
+  answer_id  TEXT NOT NULL,
+  action     TEXT NOT NULL,               -- paid | unpaid | cancel | uncancel | came | notcame | edit
+  at         INTEGER NOT NULL,
+  ip         TEXT,                        -- 画面には出さない（端末の見分け用）。記録の開始前の分は NULL
+  ua         TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_form_answer_ops_form ON form_answer_ops(form_id, at);
 CREATE TABLE IF NOT EXISTS form_payment_reminders (
   id          TEXT PRIMARY KEY,
   tenant_id   TEXT NOT NULL,
@@ -798,6 +810,15 @@ function migrate(db) {
   addCol('form_answers', 'picked_up_at', 'picked_up_at INTEGER'); // お渡し当日に「来店済み」にした時刻（null=来店未）
   addCol('form_answers', 'submit_key', 'submit_key TEXT');       // 同じ送信の重複を見分ける印（画面ごとの合言葉＋中身の要約）。再読み込みで同じ予約が二重に入らないようにする
   db.exec('CREATE INDEX IF NOT EXISTS idx_form_answers_submit_key ON form_answers(form_id, submit_key)');
+  // 履歴を取り始める前の操作も、残っている時刻から履歴に写す（足すだけ・何度流しても同じ）
+  for (const [action, col] of [['paid', 'paid_at'], ['cancel', 'cancelled_at'], ['came', 'picked_up_at']]) {
+    db.exec(`INSERT OR IGNORE INTO form_answer_ops (id, tenant_id, form_id, answer_id, action, at, ip, ua)
+      SELECT 'fop_bf_${action}_' || a.id, a.tenant_id, a.form_id, a.id, '${action}', a.${col}, NULL, NULL FROM form_answers a
+      WHERE a.${col} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM form_answer_ops o WHERE o.answer_id = a.id AND o.action = '${action}' AND o.at = a.${col})`);
+  }
+  db.exec(`INSERT OR IGNORE INTO form_answer_ops (id, tenant_id, form_id, answer_id, action, at, ip, ua)
+    SELECT 'fop_bf_edit_' || c.id, c.tenant_id, c.form_id, c.answer_id, 'edit', c.changed_at, NULL, NULL FROM form_answer_changes c
+    WHERE NOT EXISTS (SELECT 1 FROM form_answer_ops o WHERE o.answer_id = c.answer_id AND o.action = 'edit' AND o.at = c.changed_at)`);
   addCol('tenants', 'staff_token', 'staff_token TEXT');
   addCol('forms', 'pay_due_at', 'pay_due_at INTEGER');           // お支払いの締め切り（お知らせの文面に出す）
   addCol('forms', 'remind_dates', 'remind_dates TEXT');           // 代未の方へお知らせを送る日（JSONの "YYYY-MM-DD" の並び・JST）

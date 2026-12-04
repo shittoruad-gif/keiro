@@ -664,7 +664,7 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
       : req.query.notcame ? `${String(req.query.notcame).slice(0, 12)} を来店未に戻しました。` : '';
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
-    res.send(rsv.renderStaffPage({ tenantName: ctx.t.name, form: ctx.data.form, rows: ctx.data.rows,
+    res.send(rsv.renderStaffPage({ tenantName: ctx.t.name, form: ctx.data.form, rows: ctx.data.rows, ops: rsv.listOps(db, ctx.t.id, req.params.formId),
       actionBase: `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}`, notice }));
   });
   app.post('/staff/:token/forms/:formId/answers/:answerId/paid', limiter, async (req, res) => {
@@ -673,7 +673,9 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     const rsv = require('./reservations');
     const row = ctx.data.rows.find((r) => r.id === req.params.answerId);
     if (!row) return res.status(404).send('ご予約が見つかりません');
-    const changed = rsv.markPaid(db, ctx.t.id, row.id, Date.now());
+    const now = Date.now();
+    const changed = rsv.markPaid(db, ctx.t.id, row.id, now);
+    if (changed) rsv.logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'paid', at: now, req });
     if (changed && row.lineUserId) {
       try {
         const token = tenantmod.resolveSettings(ctx.t).line.channelAccessToken;
@@ -690,7 +692,7 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     if (!ctx) return res.status(404).send('ページが見つかりません');
     const row = ctx.data.rows.find((r) => r.id === req.params.answerId);
     if (!row) return res.status(404).send('ご予約が見つかりません');
-    require('./reservations').unmarkPaid(db, ctx.t.id, row.id);
+    if (require('./reservations').unmarkPaid(db, ctx.t.id, row.id) && row.paidAt) require('./reservations').logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'unpaid', req });
     res.redirect(303, `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}?undone=${encodeURIComponent(row.no)}`);
   });
 
@@ -700,7 +702,7 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     if (!ctx) return res.status(404).send('ページが見つかりません');
     const row = ctx.data.rows.find((r) => r.id === req.params.answerId);
     if (!row) return res.status(404).send('ご予約が見つかりません');
-    require('./reservations').markPickedUp(db, ctx.t.id, row.id, Date.now());
+    { const now = Date.now(); if (require('./reservations').markPickedUp(db, ctx.t.id, row.id, now)) require('./reservations').logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'came', at: now, req }); }
     res.redirect(303, `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}?came=${encodeURIComponent(row.no)}`);
   });
   app.post('/staff/:token/forms/:formId/answers/:answerId/notcame', limiter, (req, res) => {
@@ -708,7 +710,7 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     if (!ctx) return res.status(404).send('ページが見つかりません');
     const row = ctx.data.rows.find((r) => r.id === req.params.answerId);
     if (!row) return res.status(404).send('ご予約が見つかりません');
-    require('./reservations').unmarkPickedUp(db, ctx.t.id, row.id);
+    if (require('./reservations').unmarkPickedUp(db, ctx.t.id, row.id) && row.pickedUpAt) require('./reservations').logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'notcame', req });
     res.redirect(303, `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}?notcame=${encodeURIComponent(row.no)}`);
   });
 
@@ -731,7 +733,9 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     const base = `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}`;
     const row = ctx.data.rows.find((r) => r.id === req.params.answerId);
     if (!row) return res.status(404).send('ご予約が見つかりません');
-    const changed = rsv.markCancelled(db, ctx.t.id, row.id, Date.now());
+    const now = Date.now();
+    const changed = rsv.markCancelled(db, ctx.t.id, row.id, now);
+    if (changed) rsv.logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'cancel', at: now, req });
     let notified = 0;
     if (changed && req.body && req.body.notify && row.lineUserId) {
       try {
@@ -750,7 +754,7 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     if (!ctx) return res.status(404).send('ページが見つかりません');
     const row = ctx.data.rows.find((r) => r.id === req.params.answerId);
     if (!row) return res.status(404).send('ご予約が見つかりません');
-    require('./reservations').unmarkCancelled(db, ctx.t.id, row.id);
+    if (require('./reservations').unmarkCancelled(db, ctx.t.id, row.id) && row.cancelledAt) require('./reservations').logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'uncancel', req });
     res.redirect(303, `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}?uncancelled=${encodeURIComponent(row.no)}`);
   });
 
@@ -781,6 +785,10 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     }
     if (!result.ok) return res.status(404).send(result.error);
     if (!result.changed.length) return res.redirect(303, `${base}?nochange=${encodeURIComponent(row0.no)}`);
+    { // 履歴の時刻は、変更の記録（form_answer_changes）と同じにする
+      const c = db.prepare('SELECT MAX(changed_at) t FROM form_answer_changes WHERE answer_id = ?').get(req.params.answerId);
+      rsv.logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: req.params.answerId, action: 'edit', at: (c && c.t) || Date.now(), req });
+    }
     let notified = 0;
     if (req.body && req.body.notify && result.row.lineUserId) {
       try {

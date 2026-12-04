@@ -22,6 +22,8 @@ function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+const { newId } = require('./sign');
+
 function receiptNo(answerId) {
   return String(answerId || '').replace(/^fa_/, '').slice(-6).toUpperCase();
 }
@@ -181,13 +183,41 @@ function isClosed(form, now = Date.now()) {
   return Boolean(form && form.closes_at && now >= Number(form.closes_at));
 }
 
+const OP_LABEL = { paid: '代済にした', unpaid: '代未に戻した', cancel: 'キャンセルにした', uncancel: 'キャンセルを取り消した', came: '来店済みにした', notcame: '来店未に戻した', edit: '内容を変更した' };
+
+/** 予約一覧での操作を履歴に残す。失敗しても操作そのものは止めない。 */
+function logOp(db, { tenantId, formId, answerId, action, at, req }) {
+  try {
+    const ip = req ? String(req.ip || '').replace(/^::ffff:/, '').slice(0, 64) || null : null;
+    const ua = req ? String((req.headers && req.headers['user-agent']) || '').slice(0, 200) || null : null;
+    db.prepare('INSERT INTO form_answer_ops (id, tenant_id, form_id, answer_id, action, at, ip, ua) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(newId('fop'), tenantId, formId, answerId, action, at || Date.now(), ip, ua);
+  } catch { /* 履歴は補助 */ }
+}
+
+/** 端末の見分け：機種の種類＋記号（同じ端末・同じ回線なら同じ記号）。IPそのものは出さない。 */
+function deviceLabel(ip, ua) {
+  if (!ip && !ua) return '記録の開始前';
+  const u = String(ua || '');
+  const kind = /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) ? 'iPad' : /Android/.test(u) ? 'Android' : /Macintosh/.test(u) ? 'パソコン（Mac）' : /Windows/.test(u) ? 'パソコン（Windows）' : 'その他の端末';
+  const tag = require('crypto').createHash('sha1').update(`${ip || ''}|${u}`).digest('hex').slice(0, 3).toUpperCase();
+  return `${kind}・${tag}`;
+}
+
+/** 操作の履歴（新しい順）。 */
+function listOps(db, tenantId, formId, limit = 100) {
+  return db.prepare('SELECT answer_id, action, at, ip, ua FROM form_answer_ops WHERE tenant_id = ? AND form_id = ? ORDER BY at DESC, rowid DESC LIMIT ?')
+    .all(tenantId, formId, limit)
+    .map((o) => ({ answerId: o.answer_id, action: o.action, at: o.at, label: OP_LABEL[o.action] || o.action, device: deviceLabel(o.ip, o.ua) }));
+}
+
 function fmtTime(ms) {
   const d = new Date(Number(ms) + 9 * 3600 * 1000);
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
 }
 
 /** スタッフ用の一覧画面（スマホ前提）。 */
-function renderStaffPage({ tenantName, form, rows: allRows, actionBase, notice }) {
+function renderStaffPage({ tenantName, form, rows: allRows, actionBase, notice, ops }) {
   // キャンセルの予約は、件数・代済／代未・集計に入れない（「キャンセル」の札で見られる）
   const rows = allRows.filter((r) => !r.cancelledAt);
   const cancelled = allRows.filter((r) => r.cancelledAt);
@@ -207,13 +237,18 @@ function renderStaffPage({ tenantName, form, rows: allRows, actionBase, notice }
       return `<tr><td class="nw">${esc(dt)}<br><span class="tm">${esc(tm)}</span></td><td class="n">${total}${unit}</td>${hasItems ? `<td class="it">${detail}</td>` : ''}</tr>`;
     }).join('');
   }).join('');
+  const byId = {}; for (const r of allRows) byId[r.id] = r;
+  const opRows = (ops || []).map((o) => {
+    const r = byId[o.answerId];
+    return `<div class="op"><span class="ot">${fmtTime(o.at)}</span><span class="oa">${esc(o.label)}</span><span class="on">${r ? `${esc(r.no)}　${esc(r.name || '（お名前なし）')} 様` : '（一覧にないご予約）'}</span><span class="od">${esc(o.device)}</span></div>`;
+  }).join('');
   const cards = rows.map((r) => {
     const q = esc(`${r.no} ${r.name} ${r.phone} ${r.itemText || r.item} ${r.date} ${r.time}`.toLowerCase());
     const badge = (r.pickedUpAt ? `<span class="b came">来店済</span>` : '') + (r.paidAt ? `<span class="b paid">代済</span>` : `<span class="b unpaid">代未</span>`);
     const act = r.paidAt
       ? `<div class="paidline">${fmtTime(r.paidAt)} にお支払い確認
            <form method="POST" action="${actionBase}/answers/${esc(r.id)}/unpaid" onsubmit="return confirm('代未に戻します。よろしいですか？')"><button class="undo">戻す</button></form></div>`
-      : `<form method="POST" action="${actionBase}/answers/${esc(r.id)}/paid" onsubmit="return confirm('${esc(r.name || r.no)} 様を代済にします。お客様に「お支払いを確認しました」とLINEが届きます。')"><button class="pay">代済にする</button></form>`;
+      : `<form method="POST" action="${actionBase}/answers/${esc(r.id)}/paid" onsubmit="return confirm('${esc(r.name || r.no)} 様（受付番号 ${esc(r.no)}）を代済にします。お客様に「お支払いを確認しました」とLINEが届きます。')"><button class="pay">代済にする</button></form>`;
     const visit = r.pickedUpAt
       ? `<div class="paidline cameline">${fmtTime(r.pickedUpAt)} に来店（お渡し済み）
            <form method="POST" action="${actionBase}/answers/${esc(r.id)}/notcame" onsubmit="return confirm('来店未に戻します。よろしいですか？')"><button class="undo">戻す</button></form></div>`
@@ -271,7 +306,10 @@ table{width:100%;border-collapse:collapse;background:#fff;border-radius:10px;ove
 th,td{padding:7px 9px;border-bottom:1px solid #eee7df;text-align:left;vertical-align:top}th{background:#fdfaf6;color:#6c6056}
 td.n,th.n{text-align:right;white-space:nowrap}td.nw{white-space:nowrap}.tm{font-size:12px;color:#8a8079}td.it{font-size:12px;color:#6e655d}
 .empty{text-align:center;color:#8a8079;padding:30px 0;font-size:14px}
-@media print{.tabs,input.s,select.d,button,form,a.edit,.card.off{display:none!important}body{background:#fff}}
+details.ops{background:#fff;border-radius:10px;padding:10px 12px;font-size:13px}details.ops summary{color:#6c6056;font-weight:bold;cursor:pointer}
+.op{display:flex;flex-wrap:wrap;gap:2px 10px;padding:8px 0;border-bottom:1px solid #eee7df}.op .ot{color:#8a8079;white-space:nowrap}.op .oa{font-weight:bold}.op .on{flex-basis:100%}.op .od{flex-basis:100%;font-size:12px;color:#8a8079}
+.opnote{font-size:12px;color:#8a8079;line-height:1.6;margin-top:8px}
+@media print{details.ops,h2.oph,.tabs,input.s,select.d,button,form,a.edit,.card.off{display:none!important}body{background:#fff}}
 </style></head><body>
 <div class="shop">${esc(tenantName || '')}　スタッフ用</div>
 <h1>${esc(form.title || form.name)}</h1>
@@ -284,6 +322,9 @@ ${dates.length > 1 ? `<select class="d" id="d"><option value="">受け取り日�
 <div id="list">${rows.length ? cards : `<div class="empty">まだご予約はありません</div>${cards}`}</div>
 <h2>日にち・時間帯ごとの${unit === '台' ? '台数' : '件数'}</h2>
 <table><tr><th>日にち・時間帯</th><th class="n">${unit === '台' ? '台数' : '件数'}</th>${hasItems ? '<th>内訳</th>' : ''}</tr>${sumRows || '<tr><td colspan="3" class="empty">—</td></tr>'}</table>
+${ops ? `<h2 class="oph">操作の履歴</h2>
+<details class="ops"><summary>直近${ops.length}件を見る（新しい順）</summary>${opRows || '<div class="empty">まだ操作はありません</div>'}
+<p class="opnote">代済・キャンセル・来店済み・内容の変更を、押した時刻と端末といっしょに残しています。端末の記号（例：iPhone・3F2）が同じなら、同じ端末・同じ回線からの操作です。回線（Wi-Fiと携帯の電波）が変わると記号も変わります。「記録の開始前」は、この履歴を取り始める前の操作です。</p></details>` : ''}
 <script>
 (function(){var f='all',g='all',q=document.getElementById('q'),d=document.getElementById('d');
 function ap(){var v=(q.value||'').toLowerCase(),dv=d?d.value:'';document.querySelectorAll('.card').forEach(function(c){
@@ -467,5 +508,5 @@ module.exports = {
   renderStaffPage, renderClosedPage, pickKeys, receiptNo,
   renderEditPage, applyEdit, buildChangedText, isNotOpenYet, qtyOf, itemLinesText,
   markCancelled, unmarkCancelled, buildCancelledText, renderCancelPage,
-  markPickedUp, unmarkPickedUp,
+  markPickedUp, unmarkPickedUp, logOp, listOps, deviceLabel,
 };

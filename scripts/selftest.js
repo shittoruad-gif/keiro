@@ -2504,6 +2504,69 @@ await check('予約の二重送信: 送信後の画面を開き直しても同�
   } finally { server.close(); line.pushMessage = savedPush; }
 });
 
+await check('予約一覧の操作の履歴: 代済・戻す・キャンセル・来店済み・変更を時刻と端末つきで残す・画面にIPは出さない・前からの操作も写す（2026-12-04 モンテローザ様）', async () => {
+  const rsv = require('../src/reservations');
+  const { createApp } = require('../src/app');
+  const db = freshDb();
+  const f = forms.createForm(db, TENANT, { name: 'xmaso', title: 'クリスマスケーキのご予約', fields: [
+    { label: 'お名前', type: 'text', required: true }, { label: '電話番号', type: 'text', required: true },
+    { label: 'フレジェ 15cm角 5,720円', type: 'qty', options: ['1台', '2台'], required: true },
+    { label: '受け取り日', type: 'radio', options: ['12月23日（水）'], required: true },
+  ] });
+  const ins = (n) => forms.submitAnswer(db, { ...f, fields: f.fields }, { q0: n, q1: '090', q2: '1台', q3: '12月23日（水）' }, null);
+  const a = ins('坂本'); const b = ins('香川');
+  assert.strictEqual(rsv.deviceLabel(null, null), '記録の開始前');
+  const d1 = rsv.deviceLabel('203.0.113.7', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)');
+  assert.ok(/^iPhone・[0-9A-F]{3}$/.test(d1) && !d1.includes('203.0.113.7'), '端末の種類＋記号（IPは出さない）: ' + d1);
+  assert.notStrictEqual(d1, rsv.deviceLabel('198.51.100.9', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'), '回線が違えば記号が変わる');
+  assert.ok(rsv.deviceLabel('203.0.113.7', 'Mozilla/5.0 (Windows NT 10.0)').startsWith('パソコン（Windows）'));
+
+  const tok = rsv.ensureStaffToken(db, TENANT);
+  const server = createApp(db).listen(0);
+  try {
+    const base = `http://127.0.0.1:${server.address().port}/staff/${tok}/forms/${f.id}`;
+    const H = { 'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 'Content-Type': 'application/x-www-form-urlencoded' };
+    const post = (p, body) => fetch(`${base}/answers/${p}`, { method: 'POST', redirect: 'manual', headers: H, body: body || '' });
+    assert.strictEqual((await post(`${a.answer_id}/paid`)).status, 303);
+    assert.strictEqual((await post(`${a.answer_id}/paid`)).status, 303); // 二度押し
+    await post(`${a.answer_id}/unpaid`); await post(`${a.answer_id}/unpaid`); // 戻す（2回目は何も変わらない）
+    await post(`${b.answer_id}/came`); await post(`${b.answer_id}/notcame`);
+    await post(`${b.answer_id}/cancel`, ''); await post(`${b.answer_id}/uncancel`);
+    await post(`${a.answer_id}/edit`, new URLSearchParams({ q0: '坂本', q1: '090', q2: '2台', q3: '12月23日（水）' }).toString());
+    const ops = rsv.listOps(db, TENANT, f.id);
+    assert.deepStrictEqual(ops.map((o) => o.action).reverse(), ['paid', 'unpaid', 'came', 'notcame', 'cancel', 'uncancel', 'edit'], '変わったときだけ1件ずつ残る: ' + ops.map((o) => o.action).join(','));
+    assert.ok(ops.every((o) => /^iPhone・[0-9A-F]{3}$/.test(o.device)), '端末つき');
+    const paidAt = db.prepare("SELECT at FROM form_answer_ops WHERE action='paid'").get().at;
+    const html = await (await fetch(base)).text();
+    assert.ok(html.includes('操作の履歴') && html.includes('代済にした') && html.includes('キャンセルを取り消した') && html.includes('内容を変更した'), '一覧に履歴が出る');
+    assert.ok(html.includes(`${a.receipt_no}　坂本 様`) && html.includes('iPhone・'), '受付番号・お名前・端末');
+    assert.ok(!html.includes('127.0.0.1') && !html.includes('::1') && !html.includes('Mozilla/5.0'), '画面にIPや端末の細かい情報は出さない');
+    assert.ok(html.includes(`様（受付番号 ${b.receipt_no}）を代済にします`), '代済の確かめに受付番号');
+    assert.strictEqual((await fetch(base.replace(tok, 'x'.repeat(24)))).status, 404, '合言葉が違えば履歴も見えない');
+    void paidAt;
+  } finally { server.close(); }
+
+  // 履歴を取り始める前の操作：残っている時刻から写す（何度開いても増えない・あとからの操作と重ならない）
+  const os = require('os'); const path = require('path'); const fs = require('fs');
+  const file = path.join(os.tmpdir(), `keiro-ops-${Date.now()}.db`);
+  try {
+    let d = openDb(file);
+    d.prepare(`INSERT INTO tenants (id, email, password_hash, name, role, status, webhook_token, trial_ends_at, created_at) VALUES (?, 'b@test.example', 'x', '店', 'tenant', 'active', 'whtok_b', ?, ?)`).run(TENANT, Date.now() + 864e5, Date.now());
+    const g = forms.createForm(d, TENANT, { name: 'old', title: '予約', fields: [{ label: 'お名前', type: 'text', required: true }] });
+    const x = forms.submitAnswer(d, { ...g, fields: g.fields }, { q0: '前から' }, null);
+    d.prepare('UPDATE form_answers SET paid_at = 1000, picked_up_at = 3000 WHERE id = ?').run(x.answer_id);
+    d.prepare('DELETE FROM form_answer_ops').run();
+    d.close(); d = openDb(file); d.close(); d = openDb(file);
+    const o = rsv.listOps(d, TENANT, g.id);
+    assert.deepStrictEqual(o.map((r) => r.action), ['came', 'paid'], '前からの操作が写る・重ならない');
+    assert.ok(o.every((r) => r.device === '記録の開始前'));
+    const now = Date.now(); rsv.markCancelled(d, TENANT, x.answer_id, now); rsv.logOp(d, { tenantId: TENANT, formId: g.id, answerId: x.answer_id, action: 'cancel', at: now });
+    d.close(); d = openDb(file);
+    assert.strictEqual(rsv.listOps(d, TENANT, g.id).filter((r) => r.action === 'cancel').length, 1, 'あとからの操作は写しと重ならない');
+    d.close();
+  } finally { for (const e of ['', '-wal', '-shm']) { try { fs.unlinkSync(file + e); } catch { /* なし */ } } }
+});
+
 await check('お渡し当日の「来店済み」: LINEは送らず印を付ける・来店未／来店済と受け取り日で絞れる・戻せる・キャンセルには付かない（2026-11-12 岡田さん）', async () => {
   const rsv = require('../src/reservations');
   const db = freshDb();
