@@ -835,6 +835,13 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       return res.status(e.statusCode || 400).send(forms.renderErrorPage(String((e && e.message) || '入力内容を確認してください'), off && off.name));
     }
+    // 送信後は「送信しました」の画面へ移す（POSTの結果をそのまま出すと、画面が開き直されたときに同じ送信がもう一度届く）
+    const doneUrl = (pushed) => `/f/${encodeURIComponent(f.id)}/done?n=${encodeURIComponent(result.receipt_no || '')}${pushed ? '&p=1' : ''}`;
+    // 同じ送信がもう一度届いたとき：回答は増やさず、お客様・お店へのお知らせも送らない
+    if (result && result.duplicate) {
+      logger.info('form duplicate submit ignored', { form_id: f.id, receipt_no: result.receipt_no });
+      return res.redirect(303, doneUrl(Boolean(result.line_user_id)));
+    }
     // 広告の成果としてMetaへ（フォームに設定がある場合だけ・失敗しても回答の受け付けは止めない）2026-10-06
     if (form.meta_event) {
       try {
@@ -879,8 +886,16 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
         }
       }
     } catch (e) { logger.error('form notice error', { err: String((e && e.message) || e) }); }
+    res.redirect(303, doneUrl(pushed));
+  });
+  // 送信後の画面。開き直されても回答は増えない（表示するだけ）
+  app.get('/f/:formId/done', limiter, (req, res) => {
+    const f = db.prepare('SELECT * FROM forms WHERE id = ?').get(req.params.formId);
+    if (!f) return res.status(404).send('フォームが見つかりません');
+    const no = /^[0-9A-F]{6}$/.test(String(req.query.n || '')) ? String(req.query.n) : ''; // 受付番号の形だけ通す
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.send(forms.renderDonePage(form, { pushed, receiptNo: result && result.receipt_no }));
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(forms.renderDonePage(f, { pushed: req.query.p === '1' && Boolean(no), receiptNo: no }));
   });
 
   // 配信内リンクのタップ計測：/r/:urlId（?u=署名付きトークンで友だち別クリックを記録）

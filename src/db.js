@@ -796,6 +796,8 @@ function migrate(db) {
   addCol('form_answers', 'paid_at', 'paid_at INTEGER');         // 代済にした時刻（null=代未）
   addCol('form_answers', 'cancelled_at', 'cancelled_at INTEGER'); // キャンセルにした時刻（null=有効）。予約は消さずに残す
   addCol('form_answers', 'picked_up_at', 'picked_up_at INTEGER'); // お渡し当日に「来店済み」にした時刻（null=来店未）
+  addCol('form_answers', 'submit_key', 'submit_key TEXT');       // 同じ送信の重複を見分ける印（画面ごとの合言葉＋中身の要約）。再読み込みで同じ予約が二重に入らないようにする
+  db.exec('CREATE INDEX IF NOT EXISTS idx_form_answers_submit_key ON form_answers(form_id, submit_key)');
   addCol('tenants', 'staff_token', 'staff_token TEXT');
   addCol('forms', 'pay_due_at', 'pay_due_at INTEGER');           // お支払いの締め切り（お知らせの文面に出す）
   addCol('forms', 'remind_dates', 'remind_dates TEXT');           // 代未の方へお知らせを送る日（JSONの "YYYY-MM-DD" の並び・JST）

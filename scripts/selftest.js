@@ -2432,6 +2432,78 @@ await check('予約のキャンセル: 消さずに「キャンセル」へ移�
   assert.strictEqual(rsv.listForForm(db, TENANT, f.id).rows.find((r) => r.id === a.answer_id).cancelledAt, null);
 });
 
+await check('予約の二重送信: 送信後の画面を開き直しても同じ予約は増えない・お知らせも二度送らない・中身を変えれば新しい予約（2026-12-04 モンテローザ様）', async () => {
+  const config = require('../src/config');
+  const rsv = require('../src/reservations');
+  const db = freshDb();
+  const f = forms.createForm(db, TENANT, { name: 'xmasd', title: 'クリスマスケーキのご予約', fields: [
+    { label: 'お名前', type: 'text', required: true },
+    { label: 'バスクチーズ 5号 3,600円', type: 'qty', options: ['1台', '2台'], required: true },
+    { label: '受け取り日', type: 'radio', options: ['12月25日（金）'], required: true },
+  ] });
+  const form = { ...f, fields: f.fields };
+  const U = signToken(config.secret, { t: TENANT, u: 'Udup', iat: Date.now() });
+  const count = () => db.prepare('SELECT COUNT(*) c FROM form_answers WHERE form_id=?').get(f.id).c;
+  const page = forms.renderPublicPage(form, '店');
+  const k = (page.match(/name="_k" value="([0-9a-f]{24})"/) || [])[1];
+  assert.ok(k, '画面ごとの合言葉が入る');
+  assert.notStrictEqual(k, (forms.renderPublicPage(form, '店').match(/name="_k" value="([0-9a-f]+)"/) || [])[1], '合言葉は開くたびに変わる');
+  const body = { _k: k, q0: '藤田', q1: '1台', q2: '12月25日（金）' };
+  const a = forms.submitAnswer(db, form, body, U);
+  assert.ok(!a.duplicate && count() === 1);
+  const b = forms.submitAnswer(db, form, body, U);
+  assert.ok(b.duplicate && b.receipt_no === a.receipt_no && count() === 1, '同じ画面からの同じ送信は増えない（同じ受付番号を返す）');
+  const c = forms.submitAnswer(db, form, { ...body, q1: '2台' }, U);
+  assert.ok(!c.duplicate && count() === 2, '戻って中身を変えた送信は新しい予約');
+  // 合言葉のない古い画面：同じ方・同じ中身は増えない／キャンセル後は入れ直せる／LINEで分からない方は止めない
+  const old = { q0: '川上', q1: '1台', q2: '12月25日（金）' };
+  const o1 = forms.submitAnswer(db, form, old, U);
+  const o2 = forms.submitAnswer(db, form, old, U);
+  assert.ok(!o1.duplicate && o2.duplicate && o2.receipt_no === o1.receipt_no && count() === 3, '古い画面の開き直しでも増えない');
+  rsv.markCancelled(db, TENANT, o1.answer_id, Date.now());
+  assert.ok(!forms.submitAnswer(db, form, old, U).duplicate && count() === 4, 'キャンセルにした後の同じ予約は受け付ける');
+  forms.submitAnswer(db, form, old, null); forms.submitAnswer(db, form, old, null);
+  assert.strictEqual(count(), 6, 'LINEで分からない方の合言葉なしの送信は止めない');
+  const live = forms.submitAnswer(db, form, { ...old, q0: '時末' }, U);
+  assert.ok(!live.duplicate && count() === 7);
+  assert.ok(forms.submitAnswer(db, form, { ...old, q0: '時末', _k: 'zzz' }, U).duplicate && count() === 7, '戻って開き直した画面から、すぐに同じ中身を送っても増えない');
+  db.prepare('UPDATE form_answers SET created_at = created_at - 11 * 60000 WHERE id = ?').run(live.answer_id);
+  assert.ok(!forms.submitAnswer(db, form, { ...old, q0: '時末', _k: 'yyy' }, U).duplicate && count() === 8, '10分を過ぎてから新しい画面で同じ中身を送るのは新しい予約');
+
+  // 画面の動き：送信→「送信しました」へ移る（開き直しは表示だけ）。二度目はお客様にもお店にも送らない
+  db.prepare("UPDATE tenants SET line_channel_access_token='tok', owner_line_user_id='Uowner' WHERE id=?").run(TENANT);
+  const { createApp } = require('../src/app');
+  const line = require('../src/line'); const savedPush = line.pushMessage; const sent = [];
+  line.pushMessage = async (tk, uid, text) => { sent.push({ uid, text: String(text) }); return { ok: true }; };
+  const server = createApp(db).listen(0);
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const html = await (await fetch(`${base}/f/${f.id}`)).text();
+    const k2 = html.match(/name="_k" value="([0-9a-f]+)"/)[1];
+    const post = () => fetch(`${base}/f/${f.id}?u=${encodeURIComponent(U)}`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ _k: k2, q0: '西岡', q1: '1台', q2: '12月25日（金）' }).toString() });
+    const before = count();
+    const r1 = await post();
+    assert.strictEqual(r1.status, 303); const loc = r1.headers.get('location');
+    assert.ok(/^\/f\/frm_[0-9a-f]+\/done\?n=[0-9A-F]{6}&p=1$/.test(loc), '送信後は完了の画面へ移す: ' + loc);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.strictEqual(count(), before + 1);
+    assert.strictEqual(sent.filter((x) => x.uid === 'Udup').length, 1, 'お客様へ受付の文を1通');
+    assert.strictEqual(sent.filter((x) => x.uid === 'Uowner').length, 1, 'お店へ新着を1通');
+    const r2 = await post();
+    assert.strictEqual(r2.status, 303); assert.strictEqual(r2.headers.get('location'), loc, '同じ送信は同じ受付番号の画面へ');
+    await new Promise((r) => setTimeout(r, 50));
+    assert.strictEqual(count(), before + 1, '同じ送信がもう一度届いても増えない');
+    assert.strictEqual(sent.length, 2, '二度目はお客様にもお店にも送らない');
+    const d1 = await fetch(base + loc); const dh = await d1.text();
+    assert.ok(d1.status === 200 && dh.includes('送信しました') && dh.includes(loc.match(/n=([0-9A-F]{6})/)[1]), '完了の画面に受付番号');
+    await fetch(base + loc); await fetch(base + loc);
+    assert.strictEqual(count(), before + 1, '完了の画面を何度開き直しても増えない');
+    const x = await (await fetch(`${base}/f/${f.id}/done?n=%3Cscript%3E&p=1`)).text();
+    assert.ok(!x.includes('<script>') && !x.includes('LINEにお送りしました'), '受付番号の欄に変な文字は出さない');
+  } finally { server.close(); line.pushMessage = savedPush; }
+});
+
 await check('お渡し当日の「来店済み」: LINEは送らず印を付ける・来店未／来店済と受け取り日で絞れる・戻せる・キャンセルには付かない（2026-11-12 岡田さん）', async () => {
   const rsv = require('../src/reservations');
   const db = freshDb();

@@ -197,10 +197,14 @@ button{display:block;width:100%;margin-top:22px;background:#0f7a6b;color:#fff;bo
 ${/^https:\/\//.test(form.image_url || '') ? `<img class="hero" src="${escapeHtml(form.image_url)}" alt="">` : ''}
 ${form.description ? `<p class="desc">${escapeHtml(form.description)}</p>` : ''}
 <form method="POST">
+<input type="hidden" name="_k" value="${require('crypto').randomBytes(12).toString('hex')}">
 ${fields}
 <button type="submit">送信する</button>
 </form>
 <p class="foot">${escapeHtml(tenantName || '')}</p>
+<script>(function(){var f=document.querySelector('form'),b=f&&f.querySelector('button[type=submit]');if(!b)return;var t=b.textContent;
+f.addEventListener('submit',function(){setTimeout(function(){b.disabled=true;b.textContent='送信中…';},0);});
+window.addEventListener('pageshow',function(){b.disabled=false;b.textContent=t;});})();</script>
 </body></html>`;
 }
 
@@ -274,10 +278,28 @@ function submitAnswer(db, form, body, uToken) {
     const payload = verifyToken(config.secret, uToken, 365 * 24 * 3600);
     if (payload && payload.t === form.tenant_id && payload.u) lineUserId = payload.u;
   }
+  // 同じ送信が二重に入らないようにする（2026-12-04 モンテローザ様：送信後の画面が開き直されて同じ予約が3件入った）。
+  // 1) 画面ごとの合言葉（_k）と中身が同じ送信は、前の回答をそのまま返す（戻るボタン・二度押し）
+  // 2) 合言葉のない古い画面からの送信は、同じ方・同じ中身・キャンセルでない回答が14日以内にあれば、それを返す
+  // 3) 戻って開き直した画面（合言葉が変わる）からでも、同じ方が10分以内に同じ中身を送ったら、前の回答を返す
+  // どれも、中身を変えて送り直した場合は新しい回答として受け付ける。
+  const json = JSON.stringify(answers);
+  const rawKey = String(body._k || '').replace(/[^0-9a-zA-Z]/g, '').slice(0, 48);
+  const submitKey = rawKey ? `${rawKey}:${require('crypto').createHash('sha1').update(json).digest('hex').slice(0, 16)}` : null;
+  let dup = null;
+  if (submitKey) {
+    dup = db.prepare('SELECT id FROM form_answers WHERE form_id = ? AND submit_key = ? ORDER BY created_at LIMIT 1').get(form.id, submitKey);
+  }
+  if (!dup && lineUserId) {
+    const windowMs = submitKey ? 10 * 60000 : 14 * 86400000;
+    dup = db.prepare(`SELECT id FROM form_answers WHERE form_id = ? AND tenant_id = ? AND line_user_id = ? AND answers_json = ?
+      AND cancelled_at IS NULL AND created_at >= ? ORDER BY created_at LIMIT 1`).get(form.id, form.tenant_id, lineUserId, json, Date.now() - windowMs);
+  }
+  if (dup) return { ok: true, duplicate: true, line_user_id: lineUserId, answers, answer_id: dup.id, receipt_no: receiptNo(dup.id) };
   const answerId = newId('fa');
   db.prepare(
-    `INSERT INTO form_answers (id, form_id, tenant_id, line_user_id, answers_json, created_at) VALUES (?, ?, ?, ?, ?, ?)`
-  ).run(answerId, form.id, form.tenant_id, lineUserId, JSON.stringify(answers), Date.now());
+    `INSERT INTO form_answers (id, form_id, tenant_id, line_user_id, answers_json, created_at, submit_key) VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).run(answerId, form.id, form.tenant_id, lineUserId, json, Date.now(), submitKey);
   if (lineUserId) {
     friends.addScore(db, form.tenant_id, lineUserId, 5);
     if (birthdayMMDD) {
