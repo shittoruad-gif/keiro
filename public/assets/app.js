@@ -85,7 +85,7 @@ function hasFeature(k) { return !!(ME && ME.limits && ME.limits[k]); }
 // ライトプランのとき、プロ限定セクションにバナーを出して操作を無効化する
 function applyPlanLocks() {
   if (!ME || !ME.limits || ME.limits.key !== 'light') return;
-  const banner = () => el('div', { class: 'banner trial', style: 'margin:8px 0 14px', text: '🔒 プロプラン限定機能です。画面はご覧いただけますが、ご利用にはプロプランへの変更が必要です（変更は運営までご連絡ください）。' });
+  const banner = () => el('div', { class: 'banner trial', style: 'margin:8px 0 14px', text: 'プロプラン限定機能です。画面はご覧いただけますが、ご利用にはプロプランへの変更が必要です（変更は運営までご連絡ください）。' });
   const lock = (id) => {
     const s = document.getElementById(id);
     if (!s) return;
@@ -151,7 +151,7 @@ async function loadStores() {
   const stores = await api('/my-stores');
   sel.textContent = '';
   for (const s of stores) {
-    const o = el('option', { value: s.id, text: `🏠 ${s.name || '（名称未設定）'}` });
+    const o = el('option', { value: s.id, text: `${s.name || '（名称未設定）'}` });
     if (s.current) o.selected = true;
     sel.appendChild(o);
   }
@@ -193,19 +193,23 @@ async function loadBilling() {
     const days = Math.max(0, Math.ceil((b.trial_ends_at - Date.now()) / 86400000));
     if (!b.card_registered) {
       // カード先行登録ステップ（無料期間中は請求されない繰り延べリンク）
-      const stepWrap = el('div', { style: 'margin:0 0 10px;padding:16px 18px;border:2px solid #e7a128;border-radius:12px;background:#fff9ee' });
-      stepWrap.appendChild(el('div', { style: 'font-weight:800;font-size:15px;color:#8a5a00;margin-bottom:4px', text: '💳 はじめに：お支払い方法をご登録ください（無料期間中は請求されません）' }));
-      stepWrap.appendChild(el('div', { style: 'font-size:13px;color:#5d6e69;margin-bottom:10px', text: `無料期間（${fmtDate(b.trial_ends_at)}まで・あと${days}日）の終了後に、${planName} ${fmtYen(b.plan.amount)}/月 の自動課金が始まります。無料期間内に解約すれば費用は一切かかりません。` }));
-      const payBtn = el('button', { class: 'btn accent', type: 'button', text: 'カードを登録して無料トライアルを確定する' });
+      const stepWrap = el('div', { class: 'bill-card bill-pay' });
+      stepWrap.appendChild(el('div', { class: 'bill-title', text: 'はじめに：お支払い方法をご登録ください' }));
+      stepWrap.appendChild(el('div', { class: 'bill-free', text: '無料期間中は請求されません' }));
+      stepWrap.appendChild(el('div', { class: 'bill-text', text: `無料期間（${fmtDate(b.trial_ends_at)}まで・あと${days}日）の終了後に、${planName} ${fmtYen(b.plan.amount)}/月 の自動課金が始まります。無料期間内に解約すれば費用は一切かかりません。` }));
+      const payBtn = el('button', { class: 'btn accent', type: 'button', text: 'カードを登録する' });
       payBtn.addEventListener('click', () => startSubscribe(b));
       stepWrap.appendChild(payBtn);
-      stepWrap.appendChild(el('div', { style: 'font-size:12px;color:#8a958f;margin-top:8px', text: '※ ご登録の際は、このアカウントと同じメールアドレスをご入力ください（契約の自動照合に使用します）' }));
+      stepWrap.appendChild(el('div', { class: 'bill-note', text: '※ ご登録の際は、このアカウントと同じメールアドレスをご入力ください（契約の自動照合に使用します）' }));
       box.appendChild(stepWrap);
+      const mini = el('button', { class: 'bill-mini', type: 'button', text: `お支払い方法の登録がまだです（無料期間 あと${days}日）。ホームで登録する` });
+      mini.addEventListener('click', () => showNavGroup('home'));
+      box.appendChild(mini);
     } else {
       box.appendChild(el('div', { class: 'banner trial', text: `✓ お支払い方法 登録済み｜無料トライアル中（${planName}）：あと${days}日（${fmtDate(b.trial_ends_at)}まで）。満了後に自動で継続されます。` }));
     }
   } else {
-    const wrap = el('div', { class: 'banner warn' }, [
+    const wrap = el('div', { class: 'banner warn bill-everywhere' }, [
       el('span', { text: 'トライアル終了、または未契約のため計測が停止しています。お申し込みで再開します。' }),
     ]);
     wrap.appendChild(subscribeButton(b));
@@ -234,9 +238,9 @@ function redeemBox() {
       msg.style.color = '#b3402c'; btn.disabled = false;
     }
   });
-  return el('div', { style: 'margin:10px 0;padding:14px 16px;border:1px solid #0f7a6b;border-radius:12px;background:#f2faf8' }, [
-    el('div', { style: 'font-weight:800;color:#0b5a4f;margin-bottom:4px', text: '🎁 公式LINE制作をお申し込みの方へ' }),
-    el('div', { style: 'font-size:13px;color:#42505e;margin-bottom:10px', text: 'お渡ししたパスコードを入力すると、プロプラン（月9,800円・税込）を30日間無料で開始できます。無料期間内はいつでも無償で解除できます。' }),
+  return el('details', { class: 'bill-card bill-code' }, [
+    el('summary', { text: '公式LINE制作をお申し込みの方へ（パスコードを入れる）' }),
+    el('div', { class: 'bill-text', text: 'お渡ししたパスコードを入力すると、プロプラン（月9,800円・税込）を30日間無料で開始できます。無料期間内はいつでも無償で解除できます。' }),
     el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, [input, btn]),
     msg,
   ]);
@@ -370,7 +374,7 @@ async function loadCamps() {
   for (const c of rows) {
     const tr = el('tr');
     tr.appendChild(el('td', { text: c.name }));
-    tr.appendChild(el('td', { text: c.audience_tag ? ('🏷 ' + c.audience_tag) : (c.media ? c.media : '全員') }));
+    tr.appendChild(el('td', { text: c.audience_tag ? ('' + c.audience_tag) : (c.media ? c.media : '全員') }));
     tr.appendChild(el('td', { class: 'num', text: String(c.steps) }));
     tr.appendChild(el('td', { class: 'num', text: String(c.active_enrolled) }));
     tr.appendChild(el('td', null, [el('span', { class: 'status' }, [
@@ -457,7 +461,7 @@ async function openEditor(id) {
 
   const addBtn = el('button', { class: 'ghost', type: 'button', text: '＋ ステップを追加' });
   addBtn.addEventListener('click', () => list.appendChild(stepRow(list.children.length, null)));
-  const aiBtn = el('button', { class: 'ghost', type: 'button', text: '🪄 AIに下書きを頼む' });
+  const aiBtn = el('button', { class: 'ghost', type: 'button', text: 'AIに下書きを頼む' });
   aiBtn.style.marginLeft = '8px';
   aiBtn.style.display = AI_ENABLED ? '' : 'none';
   const saveBtn = el('button', { type: 'button', text: '保存' }); saveBtn.style.marginLeft = '8px';
@@ -522,8 +526,8 @@ async function loadFriends() {
   const stLabel = { active: '有効', blocked: 'ブロック' };
   for (const f of data.friends) {
     const tr = el('tr');
-    // メモがある友だちは名前の横に📝（マウスを乗せると内容を表示）
-    const nameTd = el('td', { text: (f.display_name || '（未取得）') + (f.memo ? ' 📝' : '') });
+    // メモがある友だちは名前の横に（マウスを乗せると内容を表示）
+    const nameTd = el('td', { text: (f.display_name || '（未取得）') + (f.memo ? '（メモあり）' : '') });
     if (f.memo) nameTd.setAttribute('title', f.memo);
     tr.appendChild(nameTd);
     tr.appendChild(el('td', { class: 'mono', text: f.line_user_id_short || '–' }));
@@ -581,12 +585,12 @@ async function loadLineQuota() {
     const q = await api('/line/quota');
     if (!q.available) { p.textContent = ''; return; }
     if (q.limit == null) {
-      p.textContent = `📊 今月の配信数: ${fmtInt(q.used)}通（従量プラン）`;
+      p.textContent = `今月の配信数: ${fmtInt(q.used)}通（従量プラン）`;
     } else {
-      p.textContent = `📊 今月の配信数: ${fmtInt(q.used)} / ${fmtInt(q.limit)}通（残り${fmtInt(q.remaining)}通）`;
+      p.textContent = `今月の配信数: ${fmtInt(q.used)} / ${fmtInt(q.limit)}通（残り${fmtInt(q.remaining)}通）`;
       if (q.remaining <= Math.ceil(q.limit * 0.1)) {
         p.style.color = '#c0392b';
-        p.textContent += ' ⚠️ 無料枠の上限が近づいています';
+        p.textContent += '（無料枠の上限が近づいています）';
       }
     }
   } catch { p.textContent = ''; }
@@ -676,7 +680,7 @@ async function loadVacancy() {
     document.getElementById('vac-template').value = s.template || r.default_template;
     const rec = document.getElementById('vac-recent');
     if (r.recent && r.recent.length) {
-      rec.textContent = '直近の自動配信: ' + r.recent.map((x) => `${fmtDate(x.created_at)} ${x.ok ? '✅' : '⚠️'}${x.detail || ''}`).join(' ／ ');
+      rec.textContent = '直近の自動配信: ' + r.recent.map((x) => `${fmtDate(x.created_at)} ${x.ok ? '送信済み ' : '未送信 '}${x.detail || ''}`).join(' ／ ');
     } else rec.textContent = '';
   } catch (e) { console.warn('vacancy load (pro only?)', e && e.message); }
 }
@@ -723,9 +727,9 @@ if (vacTestBtn) vacTestBtn.addEventListener('click', async () => {
   msg.className = 'msg'; msg.textContent = '自分のLINEへ送信中…';
   try {
     await api('/vacancy/test', { method: 'POST' });
-    msg.className = 'msg ok'; msg.textContent = '🧪 自分のLINEに送りました（お客さまには届いていません）';
+    msg.className = 'msg ok'; msg.textContent = '自分のLINEに送りました（お客さまには届いていません）';
   } catch (e) {
-    if (String(e.message).includes('owner_not_set')) { msg.className = 'msg err'; msg.textContent = '先に一斉配信の「🧪試し送り」から通知先LINE（自分）を設定してください'; return; }
+    if (String(e.message).includes('owner_not_set')) { msg.className = 'msg err'; msg.textContent = '先に一斉配信の「試し送り」から通知先LINE（自分）を設定してください'; return; }
     msg.className = 'msg err'; msg.textContent = e.message;
   }
 });
@@ -952,7 +956,7 @@ function buildAiPlanEditor(plan) {
   };
 
   // 追加後の自動メッセージ
-  section('💬 追加後の自動メッセージ', '文章は自由に書き換えられます。空にしたメッセージは作成されません。');
+  section('追加後の自動メッセージ', '文章は自由に書き換えられます。空にしたメッセージは作成されません。');
   const stepsBox = el('div', { id: 'aiedit-steps' });
   (plan.steps || []).forEach((st) => {
     const row = el('div', { class: 'aiedit-step', style: 'display:flex;gap:8px;margin-bottom:6px;align-items:flex-start' });
@@ -969,7 +973,7 @@ function buildAiPlanEditor(plan) {
   box.appendChild(stepsBox);
 
   // キーワード自動返信
-  section('🗨 キーワード自動返信', '「この言葉が届いたら→この返事」。キーワードを空にした行は作成されません。');
+  section('キーワード自動返信', '「この言葉が届いたら→この返事」。キーワードを空にした行は作成されません。');
   const arpBox = el('div', { id: 'aiedit-arps' });
   (plan.autoreplies || []).forEach((a) => {
     const row = el('div', { class: 'aiedit-arp', style: 'display:flex;gap:8px;margin-bottom:6px;align-items:flex-start' });
@@ -983,7 +987,7 @@ function buildAiPlanEditor(plan) {
   box.appendChild(arpBox);
 
   // メニューボタン構成
-  section('📱 メニューボタン構成', 'リッチメニュー作成欄に反映される内容です。文言を空にしたボタンは無効になります。');
+  section('メニューボタン構成', 'リッチメニュー作成欄に反映される内容です。文言を空にしたボタンは無効になります。');
   const rmBox = el('div', { id: 'aiedit-rm' });
   ((plan.richmenu || {}).cells || []).forEach((c) => {
     const row = el('div', { class: 'aiedit-cell', style: 'display:flex;gap:8px;margin-bottom:6px' });
@@ -1002,7 +1006,7 @@ function buildAiPlanEditor(plan) {
 
   // 会話ボット
   if (plan.bot && plan.bot.question_text) {
-    section('🤖 友だち追加時の質問（自動振り分け）', '選択肢を選んだ友だちに、タグが付いて返信が届きます。');
+    section('友だち追加時の質問（自動振り分け）', '選択肢を選んだ友だちに、タグが付いて返信が届きます。');
     const q = el('input', { id: 'aiedit-bot-q', style: 'width:100%;padding:8px;border:1px solid #cfe0da;border-radius:8px;margin-bottom:6px' });
     q.value = plan.bot.question_text;
     box.appendChild(q);
@@ -1067,7 +1071,7 @@ function initAiSetup() {
       const r = await api('/ai-setup/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, text: (document.getElementById('ai-text') || { value: '' }).value.trim() }) });
       AI_PLAN = r.plan;
       msg.textContent = '';
-      document.getElementById('ai-shop').textContent = `🏠 ${r.plan.shop_name || r.site_title || 'お店'}`;
+      document.getElementById('ai-shop').textContent = `${r.plan.shop_name || r.site_title || 'お店'}`;
       document.getElementById('ai-summary').textContent = r.plan.summary || '';
       const detail = document.getElementById('ai-detail');
       detail.textContent = '';
@@ -1111,7 +1115,7 @@ function initAiSetup() {
     }
   });
 
-  // ---- 🪄 おまかせで全部つくる（解析→適用→リッチメニュー画像生成まで一括） ----
+  // ---- おまかせで全部つくる（解析→適用→リッチメニュー画像生成まで一括） ----
   document.getElementById('ai-omakase').addEventListener('click', async () => {
     const url = document.getElementById('ai-url').value.trim();
     const rawText = (document.getElementById('ai-text') || { value: '' }).value.trim();
@@ -1163,13 +1167,13 @@ function initAiSetup() {
       if (typeof loadReminders === 'function') loadReminders();
 
       msg.className = 'msg ok';
-      msg.innerHTML = `🎉 <b>おまかせ構築が完了しました！</b><br>
-        ✅ 追加後の自動メッセージ ${ap.created.steps}通<br>
-        ✅ キーワード自動返信 ${ap.created.autoreplies}件<br>
-        ${ap.created.bot ? '✅ 友だち追加時の振り分けボット<br>' : ''}
-        ${ap.created.form ? '✅ 来店前アンケート（回答フォーム欄）<br>' : ''}
-        ✅ 前日リマインドの受け皿（リマインダ欄）<br>
-        ${bgOk ? '✅ メニューボタン＋AI背景画像（リッチメニュー欄）<br>' : '✅ メニューボタン構成（リッチメニュー欄・背景は配色テーマ）<br>'}
+      msg.innerHTML = `<b>おまかせ構築が完了しました！</b><br>
+        ✓ 追加後の自動メッセージ ${ap.created.steps}通<br>
+        ✓ キーワード自動返信 ${ap.created.autoreplies}件<br>
+        ${ap.created.bot ? '✓ 友だち追加時の振り分けボット<br>' : ''}
+        ${ap.created.form ? '✓ 来店前アンケート（回答フォーム欄）<br>' : ''}
+        ✓ 前日リマインドの受け皿（リマインダ欄）<br>
+        ${bgOk ? '✓ メニューボタン＋AI背景画像（リッチメニュー欄）<br>' : '✓ メニューボタン構成（リッチメニュー欄・背景は配色テーマ）<br>'}
         <b>残りはあと1つ：</b>リッチメニュー欄で仕上がりを確認して「作成してLINEに反映」を押してください。各内容はそれぞれの欄でいつでも直せます。`;
     } catch (e) {
       msg.className = 'msg err'; msg.textContent = e.message || 'おまかせ構築に失敗しました。もう一度お試しください。';
@@ -1211,7 +1215,7 @@ async function loadRms() {
     const tr = el('tr');
     tr.appendChild(el('td', { text: m.name || '–' }));
     tr.appendChild(el('td', { text: m.template || '–' }));
-    tr.appendChild(el('td', { text: m.audience_tag ? ('🏷 ' + m.audience_tag) : '全員' }));
+    tr.appendChild(el('td', { text: m.audience_tag ? ('' + m.audience_tag) : '全員' }));
     tr.appendChild(el('td', null, [el('span', { class: 'status' }, [el('span', { class: 'dot ' + (m.status === 'active' ? 'active' : 'none') }), el('span', { text: m.status === 'active' ? '表示中' : '停止中' })])]));
     tr.appendChild(el('td', { class: 'mono', text: fmtDate(m.created_at) }));
     const td = el('td');
@@ -1243,7 +1247,7 @@ async function loadRmTaps() {
     const max = Math.max(1, ...m.cells.map((c) => c.taps || 0));
     for (const c of m.cells) {
       const row = el('div', { style: 'display:flex;align-items:center;gap:8px;margin-bottom:4px' });
-      row.appendChild(el('span', { style: 'width:130px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', text: `${c.type === 'message' ? '💬' : '🔗'} ${c.label}` }));
+      row.appendChild(el('span', { style: 'width:130px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', text: `${c.type === 'message' ? '文' : 'リンク'} ${c.label}` }));
       const barWrap = el('div', { style: 'flex:1;height:10px;background:#eef2f0;border-radius:5px;overflow:hidden' });
       barWrap.appendChild(el('div', { style: `width:${c.taps == null ? 0 : Math.round((c.taps / max) * 100)}%;height:100%;background:#0f7a6b` }));
       row.appendChild(barWrap);
@@ -1455,6 +1459,7 @@ document.getElementById('logout').addEventListener('click', async () => { await 
 // =====================================================================
 const BLOCK_RATE_OK = 0.20; // 20%以下が目標（書籍推奨: 店舗10-20%）
 
+const FUNNEL_LABELS = { '広告クリック': 'リンクを押した', '友だち追加': '友だちになった', '広告と紐づけ': 'どの宣伝か分かった', 'フォーム回答': 'フォームに答えた', 'CV送信（媒体通知）': '広告へ知らせた' };
 /** ファネル（段階バー）描画。バー幅は最大段階比、割合は1つ前の段階からの通過率。 */
 function renderFunnel(data) {
   const box = document.getElementById('funnel-bars');
@@ -1469,7 +1474,7 @@ function renderFunnel(data) {
     const prev = i > 0 ? data.stages[i - 1].value : null;
     const rate = prev ? (s.value / prev) : null;
     const row = el('div', { style: 'display:flex;align-items:center;gap:8px;margin:4px 0' });
-    row.appendChild(el('div', { style: 'width:150px;font-size:12px;color:#42505e;text-align:right;flex-shrink:0', text: s.label }));
+    row.appendChild(el('div', { style: 'width:150px;font-size:12px;color:#42505e;text-align:right;flex-shrink:0', text: FUNNEL_LABELS[s.label] || s.label }));
     const barWrap = el('div', { style: 'flex:1;background:#eef1f4;border-radius:4px;height:22px;position:relative;overflow:hidden' });
     const w = Math.max(Math.round((s.value / max) * 100), s.value > 0 ? 2 : 0);
     barWrap.appendChild(el('div', { style: `width:${w}%;height:100%;background:linear-gradient(90deg,#0f7a6b,#06c755);border-radius:4px` }));
@@ -1478,7 +1483,7 @@ function renderFunnel(data) {
     row.appendChild(el('div', { style: 'width:110px;font-size:12px;color:#42505e;flex-shrink:0', text: label }));
     box.appendChild(row);
   });
-  box.appendChild(el('p', { class: 'hint', style: 'margin:6px 0 0', text: '※（％）は1つ前の段階からの通過率。「フォーム回答」「CV送信」は人数ベースです。' }));
+  box.appendChild(el('p', { class: 'hint', style: 'margin:6px 0 0', text: '※（％）は、1つ前の段から進んだ方の割合です。' }));
 }
 
 async function loadAnalytics() {
@@ -1660,7 +1665,7 @@ async function toggleCouponUses(c, rowEl) {
     const rowd = el('div', { style: 'display:flex;align-items:center;gap:8px;font-size:13px' });
     rowd.appendChild(el('span', { style: 'flex:1', text: (u.name || '（名前未取得）') }));
     if (u.used_at) {
-      rowd.appendChild(el('span', { style: 'color:#0f7a6b;font-weight:700', text: '✅ 使用済み ' + fmtDate(u.used_at) }));
+      rowd.appendChild(el('span', { style: 'color:#0f7a6b;font-weight:700', text: '✓ 使用済み ' + fmtDate(u.used_at) }));
     } else {
       const b = el('button', { class: 'ghost', type: 'button', text: '使用済みにする', style: 'font-size:12px' });
       b.addEventListener('click', async () => {
@@ -1669,7 +1674,7 @@ async function toggleCouponUses(c, rowEl) {
           await api('/coupons/' + c.id + '/mark-used', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ use_id: u.id }) });
           // この行だけ「使用済み」表示に差し替え（テーブル全体は作り直さない）
           rowd.removeChild(b);
-          rowd.appendChild(el('span', { style: 'color:#0f7a6b;font-weight:700', text: '✅ 使用済み' }));
+          rowd.appendChild(el('span', { style: 'color:#0f7a6b;font-weight:700', text: '✓ 使用済み' }));
         } catch (e) { alert('エラー: ' + e.message); b.disabled = false; b.textContent = '使用済みにする'; }
       });
       rowd.appendChild(b);
@@ -1754,7 +1759,7 @@ async function openStampModal(f) {
         try {
           const r = await api('/stamp-cards/' + card.id + '/stamp/' + f.id, { method: 'POST' });
           document.getElementById('stamp-modal-info').textContent = r.completed
-            ? `🎉 ${card.required_stamps}スタンプ達成！報酬メッセージを送信しました。`
+            ? `${card.required_stamps}スタンプ達成！報酬メッセージを送信しました。`
             : `スタンプ付与完了（${r.stamps}/${r.required}）`;
           setTimeout(() => { document.getElementById('stamp-modal').style.display = 'none'; loadStampCards(); }, 1800);
         } catch (e) {
@@ -2266,7 +2271,7 @@ function remStepRow(s) {
   head.appendChild(rm);
   const ta = el('textarea', { class: 'rem-text', rows: '3', style: 'width:100%;border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-family:inherit;font-size:14px' });
   ta.value = s ? s.text : '';
-  ta.placeholder = '例）{name}様、ご予約日が近づいてまいりました。お気をつけてお越しください😊';
+  ta.placeholder = '例）{name}様、ご予約日が近づいてまいりました。お気をつけてお越しください';
   wrap.appendChild(head); wrap.appendChild(ta);
   return wrap;
 }
@@ -2661,7 +2666,7 @@ async function loadWizardStatus() {
       conn.className = 'wz-result ok';
       conn.textContent = '✓ 接続できました' + (s.bot_name ? '（' + s.bot_name + '）' : '')
         + (s.token_auto ? '。トークンはKeiroが自動で更新します' + (s.token_expires_at ? '（次の期限 ' + new Date(s.token_expires_at).toLocaleDateString('ja-JP') + '・その7日前に更新）' : '') : '');
-    } else { conn.className = 'wz-result err'; conn.textContent = '✗ 接続できません：' + (s.error || 'キーをご確認ください'); }
+    } else { conn.className = 'wz-result err'; conn.textContent = '× 接続できません：' + (s.error || 'キーをご確認ください'); }
   }
   const cidIn = document.getElementById('wz-channel-id');
   if (cidIn && s.channel_id && !cidIn.value) cidIn.placeholder = '登録済み：' + s.channel_id + '（変えるときだけ入力）';
@@ -2711,7 +2716,7 @@ async function loadWizardStatus() {
       await loadWizardStatus();
       delete conn.dataset.fresh;
       if (typeof loadSettings === 'function') loadSettings();
-    } catch (e) { conn.className = 'wz-result err'; conn.textContent = '✗ ' + e.message; }
+    } catch (e) { conn.className = 'wz-result err'; conn.textContent = '× ' + e.message; }
     finally { save.disabled = false; }
   });
   const whsw = document.getElementById('wz-webhook-switch');
@@ -2725,7 +2730,7 @@ async function loadWizardStatus() {
       whm.className = 'wz-result ok';
       whm.textContent = r.changed ? '✓ 切り替えました。ご自分のスマホからこの公式アカウントに一言送ってから、「受信できたか確認」を押してください。' : '✓ もうKeiroを向いています。';
       await loadWizardStatus();
-    } catch (e) { whm.className = 'wz-result err'; whm.textContent = '✗ ' + e.message; }
+    } catch (e) { whm.className = 'wz-result err'; whm.textContent = '× ' + e.message; }
     finally { whsw.disabled = false; }
   });
   const whcheck = document.getElementById('wz-webhook-check');
@@ -2849,7 +2854,7 @@ function initOwnerLine() {
       const payload = { text };
       if (typeof BCAST_IMG !== 'undefined' && BCAST_IMG.getUrl()) payload.image_url = BCAST_IMG.getUrl();
       await api('/broadcasts/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-      msg.className = 'msg ok'; msg.textContent = '🧪 自分のLINEに送りました。見え方を確認してから本番送信してください。';
+      msg.className = 'msg ok'; msg.textContent = '自分のLINEに送りました。見え方を確認してから本番送信してください。';
     } catch (e) {
       if (String(e.message).includes('owner_not_set')) { const p = await pickOwnerFriend(); if (p) testBtn.click(); return; }
       msg.className = 'msg err'; msg.textContent = e.message || 'テスト送信に失敗しました';
@@ -2926,7 +2931,7 @@ function pvRender() {
       btn.addEventListener('click', () => {
         chat.appendChild(pvBubble('right', c.label));
         if (c.reply_text) chat.appendChild(pvBubble('left', c.reply_text, { sender: PV.shop_name }));
-        if (c.tag) chat.appendChild(pvNote(`🏷 この方に「${c.tag}」タグが自動で付きます`));
+        if (c.tag) chat.appendChild(pvNote(`この方に「${c.tag}」タグが自動で付きます`));
         chat.scrollTop = chat.scrollHeight;
       });
       row.appendChild(btn);
@@ -2941,7 +2946,7 @@ function pvRender() {
     const label = pvDelayLabel(m.delay_minutes);
     if (m.delay_minutes > 0 && label !== lastLabel) { chat.appendChild(pvDivider(label)); lastLabel = label; }
     chat.appendChild(pvBubble('left', m.text, { sender: PV.shop_name }));
-    if (m.image_url) chat.appendChild(pvNote('🖼 画像が一緒に届きます'));
+    if (m.image_url) chat.appendChild(pvNote('画像が一緒に届きます'));
   }
 
   // 予約リマインド（専用チップ選択時）
@@ -2971,7 +2976,7 @@ function pvRender() {
           chat2.appendChild(pvBubble('right', c.value));
           await pvSendKeyword(c.value, true);
         } else {
-          chat2.appendChild(pvNote(`🔗 「${c.label}」→ ${String(c.value || '').slice(0, 60)} が開きます`));
+          chat2.appendChild(pvNote(`「${c.label}」→ ${String(c.value || '').slice(0, 60)} が開きます`));
         }
         chat2.scrollTop = chat2.scrollHeight;
       });
@@ -2997,7 +3002,7 @@ function pvControls() {
   for (const d of delays) {
     box.appendChild(chip(pvDelayLabel(d), PV_AT === d, () => { PV_AT = d; pvControls(); pvRender(); }));
   }
-  if (PV.reminder) box.appendChild(chip('📅 予約の前日', PV_AT === -1, () => { PV_AT = -1; pvControls(); pvRender(); }));
+  if (PV.reminder) box.appendChild(chip('予約の前日', PV_AT === -1, () => { PV_AT = -1; pvControls(); pvRender(); }));
   // 流入経路チップ（経路別キャンペーンがある場合のみ）
   if (PV.medias && PV.medias.length) {
     box.appendChild(el('span', { style: 'align-self:center;font-size:11px;color:#8a94a0;margin-left:8px', text: '流入経路:' }));
@@ -3079,7 +3084,7 @@ async function loadSupport() {
     const r = await api('/support');
     box.textContent = '';
     if (!r.messages.length) {
-      box.appendChild(el('div', { class: 'empty', text: 'まだ質問はありません。何でも聞いてください😊（例:「友だち追加しても挨拶が届きません」）' }));
+      box.appendChild(el('div', { class: 'empty', text: 'まだ質問はありません。何でも聞いてください（例:「友だち追加しても挨拶が届きません」）' }));
     } else {
       supportAppend(r.messages);
       // 運営からの返信が未読ならバッジ表示（このロード自体で既読になる）
@@ -3152,7 +3157,7 @@ function initSupport() {
 // =====================================================================
 // 使い方ツアー（初回チュートリアル）
 // 初回ログイン時に全機能をスポットライトで順番に案内する。スキップ可・
-// ヘッダーの「❓使い方ツアー」でいつでも再表示。見終えたらDBに記録して以後は自動表示しない。
+// ヘッダーの「使い方ツアー」でいつでも再表示。見終えたらDBに記録して以後は自動表示しない。
 // =====================================================================
 
 /** h2見出しの文字列でセクション(panel)を探す（idが無いセクション用） */
@@ -3163,26 +3168,26 @@ function tourSection(titlePart) {
 
 // ステップ定義。target()がnull/非表示の項目は実行時に自動でスキップされる
 const TOUR_STEPS = [
-  { title: 'Keiroへようこそ！', text: 'Keiroは「広告→LINE友だち追加→成果」までを計測しながら、LINEの配信・自動化をぜんぶ1画面でできるツールです。1〜2分で全機能をご案内します（あとからヘッダーの「❓使い方ツアー」でいつでも見直せます）。', target: () => document.querySelector('header.topbar') },
+  { title: 'Keiroへようこそ！', text: 'Keiroは「広告→LINE友だち追加→成果」までを計測しながら、LINEの配信・自動化をぜんぶ1画面でできるツールです。1〜2分で全機能をご案内します（あとからヘッダーの「使い方ツアー」でいつでも見直せます）。', target: () => document.querySelector('header.topbar') },
   { title: '① まずはLINE連携', text: '最初にやることはこれだけ。ウィザードに沿ってお店のLINE公式アカウントとつなぎます。つながると配信・自動応答・計測がすべて使えるようになります。', target: () => document.getElementById('wizard') },
-  { title: '🪄 AIおまかせ全構築', text: 'お店のホームページURLを入れると、あいさつ・自動メッセージ・自動応答・リッチメニューまでAIが一括で下書きします。内容を確認して「適用」するだけで初期設定が完了します。', target: () => document.getElementById('sec-aisetup') },
-  { title: '👀 お客さま体験プレビュー', text: '設定した内容が「お客さまのLINEでどう見えるか」をトーク画面そっくりに確認できます。実際に送信はされないので安心して試せます。', target: () => document.getElementById('sec-preview') },
+  { title: 'AIおまかせ全構築', text: 'お店のホームページURLを入れると、あいさつ・自動メッセージ・自動応答・リッチメニューまでAIが一括で下書きします。内容を確認して「適用」するだけで初期設定が完了します。', target: () => document.getElementById('sec-aisetup') },
+  { title: 'お客さま体験プレビュー', text: '設定した内容が「お客さまのLINEでどう見えるか」をトーク画面そっくりに確認できます。実際に送信はされないので安心して試せます。', target: () => document.getElementById('sec-preview') },
   { title: '集客の成績表（分析）', text: '友だち数・ブロック率・広告経由の成果などを自動で集計します。むずかしい設定は不要で、日々の結果がここにたまっていきます。', target: () => document.getElementById('sec-analytics') },
-  { title: '📶 ファネル（新機能）', text: '「広告クリック→友だち追加→紐づけ→フォーム回答→成果送信」のどこでお客さまが減っているかをバーで表示します。段差が大きいところが改善ポイントです。', target: () => document.getElementById('funnel-bars') },
+  { title: '友だちになるまでの流れ', text: '「広告クリック→友だち追加→紐づけ→フォーム回答→成果送信」のどこでお客さまが減っているかをバーで表示します。段差が大きいところが改善ポイントです。', target: () => document.getElementById('funnel-bars') },
   { title: '計測リンク（広告用URL）', text: '広告に貼るURLをここで発行します。誰がどの広告から友だち追加したかを自動で計測し、Meta/TikTokへ成果を通知します。QRコードや店頭ポスターも1クリックで作れます。', target: () => tourSection('計測リンクを作成') },
   { title: 'リンククリック計測', text: '配信文に貼るリンクを計測用に変換します。「誰がタップしたか」まで分かるので、反応の良いお客さまが見えてきます。', target: () => document.getElementById('sec-turl') },
-  { title: 'ステップ配信（自動シナリオ）', text: '友だち追加後に「1通目→3日後に2通目…」と自動で届く仕組みです。広告ごとに内容を変えられます。各メッセージに「タグが付いている人だけに送る」条件も設定でき、🪄ボタンでAIに下書きも頼めます。', target: () => tourSection('ステップ配信') },
+  { title: 'ステップ配信（自動シナリオ）', text: '友だち追加後に「1通目→3日後に2通目…」と自動で届く仕組みです。広告ごとに内容を変えられます。各メッセージに「タグが付いている人だけに送る」条件も設定でき、「AIに下書きを頼む」ボタンで下書きも頼めます。', target: () => tourSection('ステップ配信') },
   { title: 'リマインダ配信', text: '予約日の前日などを起点に自動でメッセージを送ります。無断キャンセルの防止に効果的です。', target: () => document.getElementById('sec-reminders') },
   { title: '会話ボット（自動振り分け）', text: '「初めてですか？」→ボタン選択→回答に応じたシナリオへ、と自動で振り分けます。お客さまに合った案内が人手なしでできます。', target: () => document.getElementById('sec-bot') },
-  { title: '受信箱（1対1チャット）', text: 'お客さまからの返信はここに届きます。🪄AI返信案ボタンで返事の下書きを3案もらえます（送信は必ずご自身の操作です）。', target: () => document.getElementById('sec-inbox') },
+  { title: '受信箱（1対1チャット）', text: 'お客さまからの返信はここに届きます。「AI返信案」ボタンで返事の下書きを3案もらえます（送信は必ずご自身の操作です）。', target: () => document.getElementById('sec-inbox') },
   { title: '友だち管理', text: '友だち一覧です。「来院済」などのタグを付けておくと、配信の絞り込みや出し分けに使えます。メモ・CSV保存もできます。', target: () => tourSection('友だち管理') },
   { title: '誕生日配信・スタンプカード・クーポン', text: 'リピート促進の3点セット。誕生日に自動でお祝い、来店ごとにスタンプ、クーポン配布までLINEの中で完結します。', target: () => tourSection('誕生日配信') },
-  { title: '一斉配信', text: 'お知らせを一度に送る機能です。🏷保存セグメント（タグの組合せ）で「来院済の女性だけ」のような絞り込みができ、🪄AI下書き、🧪自分への試し送りも使えます。', target: () => tourSection('一斉配信') },
+  { title: '一斉配信', text: 'お知らせを一度に送る機能です。保存セグメント（タグの組合せ）で「来院済の女性だけ」のような絞り込みができ、AIの下書き、自分への試し送りも使えます。', target: () => tourSection('一斉配信') },
   { title: '回答フォーム', text: 'アンケートや事前問診のページを作れます。誰が回答したか自動で分かり、回答した人にタグを付けることもできます。', target: () => document.getElementById('sec-forms') },
-  { title: 'キーワード自動応答', text: '「予約」「駐車場」などの言葉に自動で返信します。営業時間外の取りこぼしを防げます。こちらも🪄AIに下書きを頼めます。', target: () => tourSection('キーワード自動応答') },
+  { title: 'キーワード自動応答', text: '「予約」「駐車場」などの言葉に自動で返信します。営業時間外の取りこぼしを防げます。こちらもAIに下書きを頼めます。', target: () => tourSection('キーワード自動応答') },
   { title: 'リッチメニュー', text: 'LINEトーク画面の下に常に表示されるボタンメニューです。AIと相談しながら構成を決めて、画像も自動生成。どのボタンが押されたかの計測付きです。', target: () => tourSection('リッチメニュー') },
-  { title: '❓ 困ったときは', text: '疑問はここに書けばAIがすぐ答えます。解決しないときは「運営に問い合わせる」でスタッフに届きます。', target: () => document.getElementById('sec-support') },
-  { title: '準備完了です！', text: 'ふだんの運用は「このKeiroの画面だけ」でOK。まずは上の「🚀 かんたんスタート」からLINE連携を済ませましょう。このツアーはヘッダーの「❓使い方ツアー」からいつでも見直せます。', target: () => document.getElementById('wizard') },
+  { title: '困ったときは', text: '疑問はここに書けばAIがすぐ答えます。解決しないときは「運営に問い合わせる」でスタッフに届きます。', target: () => document.getElementById('sec-support') },
+  { title: '準備完了です！', text: 'ふだんの運用は「このKeiroの画面だけ」でOK。まずは上の「かんたんスタート」からLINE連携を済ませましょう。このツアーはヘッダーの「使い方ツアー」からいつでも見直せます。', target: () => document.getElementById('wizard') },
 ];
 
 let TOUR = null; // {idx, steps, els}
@@ -3397,7 +3402,7 @@ async function loadLaunchProgress() {
       let links = [];
       try { links = await api('/links'); } catch {}
       const pick = links.find((l) => /店頭|ポスター|チラシ|QR/.test(l.name || '')) || links[0];
-      if (!pick) { alert('先に「🎁 集客・販促」で計測リンクを作成してください。'); return; }
+      if (!pick) { alert('先に「集客・販促」で計測リンクを作成してください。'); return; }
       window.open('/poster?link=' + encodeURIComponent(pick.id), '_blank');
       try { await api('/launch/poster-printed', { method: 'POST' }); } catch {}
       loadLaunchProgress();
@@ -3433,7 +3438,8 @@ function showNavGroup(group) {
       sec.style.display = 'none';
     }
   });
-  document.querySelectorAll('.navbtn').forEach((b) => b.classList.toggle('on', b.dataset.nav === g));
+  document.querySelectorAll('.navbtn').forEach((b) => { b.classList.toggle('on', b.dataset.nav === g); if (b.dataset.nav === g) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  document.body.dataset.nav = g;
   const title = document.getElementById('nav-title');
   if (title) title.textContent = NAV_TITLES[g] || '';
   if (location.hash !== '#' + g) history.replaceState(null, '', '#' + g);
@@ -3442,7 +3448,25 @@ function showNavGroup(group) {
   window.scrollTo({ top: 0, behavior: 'auto' });
 }
 
+/** スマホでは下のメニューを5つにし、「設定」「困ったとき」は上の帯へ移す（PCでは元の並びに戻す）。 */
+function placeNavForWidth() {
+  const phone = window.matchMedia('(max-width: 720px)').matches;
+  const slot = document.getElementById('hdr-nav-slot');
+  const inner = document.querySelector('.mainnav-inner');
+  if (!slot || !inner) return;
+  ['setting', 'help'].forEach((k) => {
+    const b = document.querySelector('.navbtn[data-nav="' + k + '"]');
+    const dest = phone ? slot : inner;
+    if (b && b.parentNode !== dest) dest.appendChild(b);
+  });
+}
+
 function initMainNav() {
+  placeNavForWidth();
+  window.addEventListener('resize', placeNavForWidth);
+  // 上の帯の「メニュー」は、外を押すか中のボタンを押したら閉じる
+  const hm = document.getElementById('hdr-menu');
+  if (hm) document.addEventListener('click', (e) => { if (hm.open && (!hm.contains(e.target) || e.target.closest('.hdr-menu-pop'))) hm.open = false; });
   document.querySelectorAll('.navbtn').forEach((b) => {
     b.addEventListener('click', () => showNavGroup(b.dataset.nav));
   });
