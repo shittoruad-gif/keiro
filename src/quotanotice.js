@@ -163,7 +163,7 @@ async function processQuotaNotices(db, opts = {}) {
   const getQuota = opts.getQuota || line.getMessageQuota;
   const sendMail = opts.sendMail || mailer.sendMail;
   const pushMessage = opts.pushMessage || line.pushMessage;
-  const notifyShop = opts.notifyShop || notifyhub.notify;
+  const notifyShop = opts.notifyShop || ((t, text, key) => require('./shopline').notifyShop(db, t, text, key));
   const decrypt = opts.decrypt || ((v) => { try { return require('./cryptobox').decrypt(v) || v; } catch { return v; } });
 
   const result = { checked: 0, notified: [], skipped: 0 };

@@ -3297,6 +3297,174 @@ await check('お客さま体験プレビュー: 自動のご案内は送る順�
   assert.deepStrictEqual(msgs.map((m) => m.delay_minutes), [60, 4320, 10080, 20160], '1時間後・3日後・7日後・14日後');
 });
 
+
+await check('Keiro専用の公式LINE: 合言葉でお店とつながり、つながったLINEにだけそのお店の数字を返す（2026-12-04）', async () => {
+  const sl = require('../src/shopline');
+  const cfg = require('../src/config');
+  const prev = { ...cfg.shopLine };
+  Object.assign(cfg.shopLine, { channelId: 'cid', channelSecret: 'sec', basicId: '@keirotest', monthlyCap: 180, paused: false });
+  try {
+    const db = freshDb();
+    const t = db.prepare('SELECT * FROM tenants WHERE id=?').get(TENANT);
+    const now = Date.parse('2026-12-04T10:00:00+09:00');
+    const code = sl.ensureCode(db, t);
+    assert.ok(/^KR-[A-HJ-NP-Z2-9]{10}$/.test(code), '合言葉は推測できない10文字');
+    assert.strictEqual(sl.ensureCode(db, t), code, '何度呼んでも同じ合言葉');
+    assert.ok(sl.linkUrl(code).startsWith('https://line.me/R/oaMessage/%40keirotest/?KR-'), '合言葉入りのリンク');
+    assert.strictEqual(sl.extractCode('ｋｒ－' + code.slice(3).toLowerCase()), code, '全角・小文字でも読める');
+    const ev = (type, extra) => ({ type, source: { type: 'user', userId: 'Uowner' }, ...extra });
+    const msg = (text, uid) => ({ type: 'message', source: { type: 'user', userId: uid || 'Uowner' }, message: { type: 'text', text } });
+
+    // つなぐ前は、数字を返さない
+    const before = await sl.handleEvent(db, ev('postback', { postback: { data: 'kr=stats' } }), { now });
+    assert.ok(before.messages[0].text.includes('まだ、お店とつながっていません'), 'つなぐ前は案内だけ');
+    // グループでは動かさない（ほかの方に数字が見えるため）
+    const grp = await sl.handleEvent(db, { type: 'message', source: { type: 'group', groupId: 'G1', userId: 'Uowner' }, message: { type: 'text', text: code } }, { now });
+    assert.strictEqual(grp.messages.length, 0, 'グループでは返事もつなぎもしない');
+    assert.strictEqual(sl.linkedUsers(db, TENANT).length, 0);
+
+    // 合言葉でつながる
+    const linked = await sl.handleEvent(db, msg(code), { now, getProfile: async () => ({ displayName: '見本 太郎' }) });
+    assert.ok(linked.messages[0].text.includes('とつながりました'), 'つながったと返す');
+    assert.deepStrictEqual(sl.linkedUsers(db, TENANT).map((u) => u.display_name), ['見本 太郎']);
+
+    // 数字（今月の分だけ数える）
+    const ins = db.prepare("INSERT INTO friends (id, tenant_id, line_user_id, display_name, source_media, status, created_at) VALUES (?,?,?,?,?,?,?)");
+    ins.run('f1', TENANT, 'U1', 'a', 'チラシ', 'active', Date.parse('2026-12-02T10:00:00+09:00'));
+    ins.run('f2', TENANT, 'U2', 'b', 'チラシ', 'active', Date.parse('2026-12-03T10:00:00+09:00'));
+    ins.run('f3', TENANT, 'U3', 'c', '', 'blocked', Date.parse('2026-11-20T10:00:00+09:00'));
+    const st = await sl.handleEvent(db, ev('postback', { postback: { data: 'kr=stats' } }), { now });
+    const txt = st.messages[0].text;
+    assert.ok(txt.includes('今月、友だちが増えた数：2人') && txt.includes('いま、つながっている友だち：2人') && txt.includes('ブロック 1人'), '今月の分と合計を分けて出す: ' + txt);
+    assert.ok(txt.includes('・チラシ：2人'), 'どこから来たかを出す');
+
+    // ほかのLINEには、このお店の数字を返さない
+    const other = await sl.handleEvent(db, { type: 'postback', source: { type: 'user', userId: 'Ustranger' }, postback: { data: 'kr=stats' } }, { now });
+    assert.ok(other.messages[0].text.includes('まだ、お店とつながっていません') && !other.messages[0].text.includes('友だちが増えた数'), '他人には出さない');
+
+    // まちがった合言葉は5回まで（総当たりの歯止め）
+    sl._failed.clear();
+    let last;
+    for (let i = 0; i < 6; i++) last = await sl.handleEvent(db, msg('KR-AAAAAAAAAA', 'Ubad'), { now });
+    assert.ok(last.messages[0].text.includes('1時間ほどあけて'), '6回目は受け付けない');
+    assert.strictEqual(sl.tenantsOfUser(db, 'Ubad').length, 0);
+
+    // ブロック（友だち解除）されたら、つながりを外す
+    await sl.handleEvent(db, ev('unfollow'), { now });
+    assert.strictEqual(sl.linkedUsers(db, TENANT).length, 0, '解除でつながりを外す');
+  } finally { Object.assign(cfg.shopLine, prev); }
+});
+
+await check('Keiro専用の公式LINE: ふつうの書き込みは確かめてから修正依頼にする・「送らない」なら数えない（2026-12-04）', async () => {
+  const sl = require('../src/shopline');
+  const cc = require('../src/clientchat');
+  const cfg = require('../src/config');
+  const prev = { ...cfg.shopLine };
+  Object.assign(cfg.shopLine, { channelId: 'cid', channelSecret: 'sec', basicId: '@keirotest', monthlyCap: 180, paused: false });
+  try {
+    const db = freshDb();
+    const t = db.prepare('SELECT * FROM tenants WHERE id=?').get(TENANT);
+    const now = Date.parse('2026-12-04T10:00:00+09:00');
+    sl.link(db, t, 'Uowner', '見本', now);
+    const ops = [];
+    const handleInbound = (d, tt, text, o) => cc.handleInbound(d, tt, text, { ...o, notifyOps: async (x) => { ops.push(x); return { ok: true }; } });
+    const msg = (text) => ({ type: 'message', source: { type: 'user', userId: 'Uowner' }, message: { type: 'text', text } });
+    const pb = (data) => ({ type: 'postback', source: { type: 'user', userId: 'Uowner' }, postback: { data } });
+    const count = () => db.prepare('SELECT COUNT(*) n FROM change_requests WHERE tenant_id=?').get(TENANT).n;
+
+    const r1 = await sl.handleEvent(db, msg('ありがとうございます'), { now, handleInbound });
+    assert.ok(r1.messages[0].text.includes('「修正のご依頼」として当社に送りますか') && r1.messages[0].quickReply.items.length === 2, '先に確かめる');
+    assert.strictEqual(count(), 0, '確かめる前は数えない');
+    const no = await sl.handleEvent(db, pb('kr=req_no'), { now, handleInbound });
+    assert.ok(no.messages[0].text.includes('取り消しました'));
+    assert.strictEqual(count(), 0, '「送らない」なら数えない');
+
+    await sl.handleEvent(db, msg('営業時間を10時からに直してください'), { now, handleInbound });
+    const yes = await sl.handleEvent(db, pb('kr=req_yes'), { now: now + 60000, handleInbound });
+    assert.ok(yes.messages[0].text.includes('今月1回目'), '「はい」で受け付けて件数を伝える');
+    assert.strictEqual(count(), 1);
+    assert.ok(ops[0].includes('【修正依頼】'), '運営へ回る');
+    // 同じ「はい」をもう一度押しても、二重に数えない
+    const again = await sl.handleEvent(db, pb('kr=req_yes'), { now: now + 120000, handleInbound });
+    assert.strictEqual(count(), 1, '二重に数えない');
+    assert.ok(again.messages[0].text.includes('もう一度'));
+    // 30分たった確かめ待ちは無効
+    await sl.handleEvent(db, msg('別の依頼'), { now, handleInbound });
+    await sl.handleEvent(db, pb('kr=req_yes'), { now: now + 31 * 60000, handleInbound });
+    assert.strictEqual(count(), 1, '時間切れは数えない');
+  } finally { Object.assign(cfg.shopLine, prev); }
+});
+
+await check('Keiro専用の公式LINE: 送るのはつながっている方だけ・同じ知らせは1回・月の上限と停止スイッチで止まる・未連携は今までの通知ハブへ（2026-12-04）', async () => {
+  const sl = require('../src/shopline');
+  const cfg = require('../src/config');
+  const prev = { ...cfg.shopLine };
+  Object.assign(cfg.shopLine, { channelId: 'cid', channelSecret: 'sec', basicId: '@keirotest', monthlyCap: 3, paused: false });
+  try {
+    const db = freshDb();
+    const t = db.prepare('SELECT * FROM tenants WHERE id=?').get(TENANT);
+    const now = Date.parse('2026-12-04T10:00:00+09:00');
+    const sent = []; const hub = [];
+    const opt = { now, token: 'tok', multicast: async (tok, to, text) => { sent.push({ to, text }); return { ok: true }; }, hubNotify: async (tt, text, key) => { hub.push(key); return { sent: true }; } };
+
+    const r0 = await sl.notifyShop(db, t, 'A', 'k0', opt);
+    assert.ok(r0.sent && hub.length === 1 && sent.length === 0, 'まだつないでいないお店は、今までの通知ハブへ送る');
+
+    sl.link(db, t, 'U1', 'a', now); sl.link(db, t, 'U2', 'b', now);
+    const r1 = await sl.notifyShop(db, t, 'B', 'k1', opt);
+    assert.ok(r1.sent && r1.recipients === 2 && hub.length === 1, 'つながっていれば専用LINEへ（ハブへは送らない）');
+    assert.deepStrictEqual(sent[0].to, ['U1', 'U2']);
+    const r2 = await sl.notifyShop(db, t, 'B', 'k1', opt);
+    assert.ok(!r2.sent && r2.reason === '送信済み' && sent.length === 1 && hub.length === 1, '同じ知らせは二度送らない（ハブへも回さない）');
+    const r3 = await sl.notifyShop(db, t, 'C', 'k2', opt);
+    assert.ok(!r3.sent && r3.reason === '月の上限' && sent.length === 1, '月の上限（3）を超える分は送らない');
+    assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM shop_line_sends WHERE ok=1").get().n, 1);
+    assert.strictEqual(db.prepare("SELECT COUNT(*) n FROM pragma_table_info('shop_line_sends') WHERE name='text'").get().n, 0, '本文は記録に残さない');
+
+    cfg.shopLine.monthlyCap = 180; cfg.shopLine.paused = true;
+    const r4 = await sl.notify(db, t, 'D', 'k3', opt);
+    assert.ok(!r4.sent && sent.length === 1, '停止スイッチが入っていれば送らない');
+    cfg.shopLine.paused = false;
+
+    // 運営からのお知らせ：先に送り先だけ確かめられる。つながっているお店だけに送る
+    const dry = await sl.announce(db, [], 'お知らせ', { ...opt, dryRun: true });
+    assert.ok(dry.dry_run && dry.recipients === 2 && sent.length === 1, '確かめるだけでは送らない');
+    const real = await sl.announce(db, [], 'お知らせ', opt);
+    assert.ok(real.sent === 1 && sent.length === 2 && sent[1].text === 'お知らせ');
+    const ov = sl.overview(db, now);
+    assert.ok(ov.month_sent === 4 && ov.shops.find((s) => s.id === TENANT).linked === 2, '運営画面に、送った数とつながりが出る');
+  } finally { Object.assign(cfg.shopLine, prev); }
+});
+
+
+await check('Keiro専用の公式LINE: 運営画面から Channel ID と secret でつなぐ（確かめてから保存・secretは返さない・受け口とメニューまで）（2026-12-04）', async () => {
+  const sl = require('../src/shopline');
+  const cfg = require('../src/config');
+  const prev = { ...cfg.shopLine };
+  Object.assign(cfg.shopLine, { channelId: '', channelSecret: '', basicId: '' });
+  try {
+    const db = freshDb();
+    const calls = [];
+    const line = {
+      issueChannelAccessToken: async (id, sec) => (sec === 'a'.repeat(32) ? { ok: true, accessToken: 'tok', expiresIn: 2592000 } : { ok: false }),
+      getBotInfo: async () => ({ ok: true, info: { basicId: '@keiro123', displayName: 'Keiro（ケイロ）' } }),
+      setWebhookEndpoint: async (t, url) => { calls.push(url); return { ok: true }; },
+      createRichMenu: async (t, m) => { calls.push('menu:' + m.areas.length); return { ok: true, richMenuId: 'rm1' }; },
+      uploadRichMenuImage: async () => ({ ok: true }), setDefaultRichMenu: async () => ({ ok: true }), deleteRichMenu: async () => ({ ok: true }),
+    };
+    assert.strictEqual((await sl.connect(db, { channelId: 'abc', channelSecret: 'a'.repeat(32) }, { line })).ok, false, '数字でないIDは受けない');
+    const bad = await sl.connect(db, { channelId: '2001234567', channelSecret: 'b'.repeat(32) }, { line });
+    assert.ok(!bad.ok && !sl.configured(), 'LINEにつながらない値は保存しない');
+    const ok = await sl.connect(db, { channelId: '2001234567', channelSecret: 'a'.repeat(32) }, { line, image: Buffer.from('x') });
+    assert.ok(ok.ok && ok.basic_id === '@keiro123' && ok.webhook_ok && ok.menu_ok, JSON.stringify(ok));
+    assert.ok(!JSON.stringify(ok).includes('a'.repeat(32)) && !JSON.stringify(ok).includes('tok'), 'secretとトークンは返さない');
+    assert.ok(calls[0].endsWith('/webhook/keiro-line') && calls[1] === 'menu:3', '受け口とメニュー（3つのボタン）まで行う');
+    assert.ok(sl.configured() && cfg.shopLine.basicId === '@keiro123', 'すぐ使える状態になる');
+    const raw = db.prepare("SELECT value FROM app_settings WHERE key='shop_line_channel_secret'").get().value;
+    assert.ok(!raw.includes('a'.repeat(32)), 'secretは暗号化して保存する');
+  } finally { Object.assign(cfg.shopLine, prev); }
+});
+
 console.log('');
 console.log(`結果: ${pass} passed, ${fail} failed`);
 if (fail === 0) {

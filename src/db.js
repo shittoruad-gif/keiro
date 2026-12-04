@@ -244,6 +244,33 @@ CREATE TABLE IF NOT EXISTS change_requests (
   created_at  INTEGER NOT NULL,
   FOREIGN KEY (tenant_id) REFERENCES tenants(id)
 );
+-- Keiro専用の公式LINE（お店の方が友だちになる）。どのLINEがどのお店のものかを覚える。
+CREATE TABLE IF NOT EXISTS shop_line_links (
+  id            TEXT PRIMARY KEY,
+  tenant_id     TEXT NOT NULL,
+  line_user_id  TEXT NOT NULL,
+  display_name  TEXT,
+  linked_at     INTEGER NOT NULL,
+  UNIQUE (tenant_id, line_user_id),
+  FOREIGN KEY (tenant_id) REFERENCES tenants(id)
+);
+-- このチャネルから送った記録（二重に送らない・月の上限を数える・あとから追える）。本文は残さない。
+CREATE TABLE IF NOT EXISTS shop_line_sends (
+  id          TEXT PRIMARY KEY,
+  tenant_id   TEXT,
+  kind        TEXT NOT NULL,              -- notify / announce
+  dedupe_key  TEXT UNIQUE,
+  recipients  INTEGER NOT NULL DEFAULT 0,
+  ok          INTEGER NOT NULL DEFAULT 0,
+  created_at  INTEGER NOT NULL
+);
+-- 「修正のご依頼として送りますか？」の確かめ待ち（1人1件・30分で無効）。
+CREATE TABLE IF NOT EXISTS shop_line_pending (
+  line_user_id TEXT PRIMARY KEY,
+  tenant_id    TEXT NOT NULL,
+  text         TEXT NOT NULL,
+  created_at   INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS paused_products (
   id          TEXT PRIMARY KEY,
   tenant_id   TEXT NOT NULL,
@@ -578,6 +605,8 @@ function migrate(db) {
   // notify_code=ハブ側で発行される宛先コード、notify_link=院長にお渡しする連携リンク。
   addCol('tenants', 'notify_code', 'notify_code TEXT');
   addCol('tenants', 'notify_link', 'notify_link TEXT');
+  // Keiro専用の公式LINEとつなぐための、お店ごとの合言葉（推測できない文字列）。
+  addCol('tenants', 'shop_line_code', 'shop_line_code TEXT');
   // 解約申請（アプリ内ボタン）。運営が対応したらクリア
   addCol('tenants', 'cancel_requested_at', 'cancel_requested_at INTEGER');
   // 通知先・テスト送信先LINE（オーナー自身の友だちID）とトークン失効検知

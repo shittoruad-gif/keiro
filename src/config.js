@@ -119,6 +119,18 @@ const config = {
     to: process.env.OPS_LINE_TO || '',         // 合言葉での登録が済むまでの暫定指定
   },
 
+  // お店の方に使っていただく Keiro専用の公式LINE「Keiro（ケイロ）」（2026-12-04）。
+  // お知らせ・新着の知らせをここから送り、トークの下のボタンで自分のお店の数字を見られる。
+  // 運営あての【Keiro報告用】（opsLine）とは別のチャネル。未設定なら静かに無効（今までどおり通知ハブを使う）。
+  shopLine: {
+    channelId: process.env.KEIRO_LINE_CHANNEL_ID || '',
+    channelSecret: process.env.KEIRO_LINE_CHANNEL_SECRET || '',
+    basicId: process.env.KEIRO_LINE_BASIC_ID || '',            // 例 @123abcde（つなぐリンクとQRに使う）
+    // このチャネルから自動で送る数の上限（1か月・1人に1通で1と数える）。無料プランは月200通。
+    monthlyCap: Math.max(0, parseInt(process.env.KEIRO_LINE_MONTHLY_CAP || '180', 10) || 0),
+    paused: process.env.KEIRO_LINE_PAUSED === '1',             // 1 にすると、このチャネルからは何も送らない（止める手段）
+  },
+
   // UnivaPay 定期課金。
   // 認証は Bearer {secret}.{jwt}（サーバー側は App Token のシークレットが必須）。
   // JWTペイロードの domains:[...] はブラウザからの利用時に効く制限で、

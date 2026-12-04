@@ -1233,6 +1233,31 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     }
   });
 
+  // Keiro専用の公式LINE「Keiro（ケイロ）」のWebhook（お店の方が友だちになる。2026-12-04）。
+  // 署名を確かめてから扱う。届いた文は shopline.js が「データ」として扱い、返事はすべて Reply API（通数に数えない）。
+  app.post('/webhook/keiro-line', express.raw({ type: '*/*', limit: '256kb' }), async (req, res) => {
+    const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : String(req.body || '');
+    const secret = config.shopLine.channelSecret;
+    if (!secret) return res.status(404).send('not configured');
+    if (!require('./sign').verifyLineSignature(secret, rawBody, req.headers['x-line-signature'])) {
+      return res.status(401).send('invalid signature');
+    }
+    res.status(200).end(); // LINEには先に200を返す
+    let body = {};
+    try { body = rawBody ? JSON.parse(rawBody) : {}; } catch { return; }
+    const shopline = require('./shopline');
+    const events = Array.isArray(body.events) ? body.events.slice(0, 20) : [];
+    for (const ev of events) {
+      try {
+        const token = await shopline.getToken(db);
+        const r = await shopline.handleEvent(db, ev, { getProfile: (uid) => require('./line').getProfile(token, uid) });
+        if (r.messages.length && ev.replyToken && token && !config.shopLine.paused) {
+          await require('./line').replyMessages(token, ev.replyToken, r.messages.slice(0, 5));
+        }
+      } catch (e) { logger.warn('keiro line webhook error', { err: String((e && e.message) || e) }); }
+    }
+  });
+
   app.post('/webhook/univapay', express.raw({ type: '*/*' }), (req, res) => {
     const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : String(req.body || '');
     if (!univapay.verifyWebhook(rawBody, req.headers)) return res.status(401).send('invalid');
@@ -2729,10 +2754,21 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     if (b.status === 'sent' || b.status === 'sending') return res.status(400).json({ error: 'すでに送信済み/送信中です' });
     const clientchat = require('./clientchat');
     const text = clientchat.buildApprovalRequest(req.tenant, b);
-    const r = await require('./notifyhub').notify(req.tenant, text, `approval:${b.id}`).catch((e) => ({ sent: false, reason: String((e && e.message) || e) }));
+    const r = await require('./shopline').notifyShop(db, req.tenant, text, `approval:${b.id}`).catch((e) => ({ sent: false, reason: String((e && e.message) || e) }));
     if (!r || r.sent === false) return res.status(400).json({ error: (r && r.reason) || 'お店のLINEへ送れませんでした', linkUrl: (r && r.linkUrl) || null });
     clientchat.markApprovalSent(db, req.tenant.id, b.id, Date.now());
     res.json({ ok: true, approval_state: 'pending' });
+  });
+
+  // Keiro専用の公式LINEとつなぐ（合言葉入りのリンクとQR・いまつながっている人）。
+  api.get('/shop-line', async (req, res) => {
+    const shopline = require('./shopline');
+    if (!shopline.configured() || !config.shopLine.basicId) return res.json({ configured: false });
+    const code = shopline.ensureCode(db, req.tenant);
+    const url = shopline.linkUrl(code);
+    let qr = '';
+    try { qr = 'data:image/png;base64,' + (await require('qrcode').toBuffer(url, { width: 480, margin: 2 })).toString('base64'); } catch { /* QRが作れなくてもリンクは返す */ }
+    res.json({ configured: true, url, qr, linked: shopline.linkedUsers(db, req.tenant.id).map((u) => ({ name: u.display_name || '（お名前なし）', linked_at: u.linked_at })) });
   });
 
   // お店のLINEとつなぐための連携リンクを発行する（しっとる通知ハブ）。
@@ -3101,6 +3137,27 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
   const admin = express.Router();
   admin.use(express.json());
   admin.use(requireOperator);
+
+  // Keiro専用の公式LINE：お店ごとのつながり具合と数字、運営からのお知らせ
+  admin.get('/shop-line', (req, res) => res.json(require('./shopline').overview(db, Date.now())));
+  // 公式LINE「Keiro（ケイロ）」をつなぐ（Channel ID と Channel secret を運営が入れる。値は暗号化して保存し、返さない）
+  admin.post('/shop-line/connect', async (req, res) => {
+    const b = req.body || {};
+    const r = await require('./shopline').connect(db, { channelId: b.channel_id, channelSecret: b.channel_secret })
+      .catch((e) => ({ ok: false, error: String((e && e.message) || e).slice(0, 200) }));
+    if (!r.ok) return res.status(400).json({ error: r.error || 'つなげませんでした' });
+    res.json(r);
+  });
+  admin.post('/shop-line/announce', async (req, res) => {
+    const b = req.body || {};
+    const text = String(b.text || '').trim();
+    if (!text) return res.status(400).json({ error: '本文を入れてください' });
+    if (text.length > 2000) return res.status(400).json({ error: '本文は2000文字までです' });
+    const ids = Array.isArray(b.tenant_ids) ? b.tenant_ids.map(String).slice(0, 500) : [];
+    const r = await require('./shopline').announce(db, ids, text, { dryRun: b.confirm !== true });
+    if (!r.dry_run) logger.info('shop line announce by operator', { shops: r.shops.length, sent: r.sent });
+    res.json(r);
+  });
 
   admin.get('/tenants', (req, res) => {
     const rows = db.prepare(

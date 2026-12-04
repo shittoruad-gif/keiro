@@ -3364,6 +3364,7 @@ function endTour(markDone) {
   initCoach();
   initGlossary();
   loadCoach();
+  loadShopLine();
 })();
 
 /**
@@ -3600,6 +3601,26 @@ function coachRenderAll(c) {
     }
     ol.appendChild(li);
   }
+}
+
+// ---- Keiro専用の公式LINEとつなぐ（ホームのカード） ----
+async function loadShopLine() {
+  const card = document.getElementById('shop-line-card');
+  if (!card) return;
+  let r;
+  try { r = await api('/shop-line'); } catch { return; }
+  if (!r || !r.configured) return; // 公式LINEの設定が済むまでは出さない
+  document.getElementById('shop-line-open').href = r.url;
+  const qr = document.getElementById('shop-line-qr');
+  if (r.qr) qr.src = r.qr; else qr.style.display = 'none';
+  const linked = r.linked || [];
+  card.classList.toggle('is-linked', linked.length > 0);
+  document.getElementById('shop-line-state').textContent = linked.length ? 'つながっています' : 'まだつながっていません';
+  document.getElementById('shop-line-linked').textContent = linked.length
+    ? `つながっている方：${linked.map((u) => u.name).join('、')}（スタッフの方も、同じ手順でつなげます）`
+    : '';
+  // 表示のしかたはメニューの仕組みに合わせる（ホームのときだけ出す）
+  if (card.dataset.navPrevDisplay !== undefined) card.dataset.navPrevDisplay = ''; else card.style.display = '';
 }
 
 async function loadCoach() {

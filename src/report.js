@@ -179,13 +179,15 @@ async function processMonthlyReports(db, opts = {}) {
     // メールは開かれないことが多いため、LINEを主、メールを控えの位置づけにしている。
     // ハブ側で同じ月は二度送らないよう弾かれるので、ここでは重ねて記録しない。
     // ここが失敗してもメールの送信済み記録には影響させない（LINEはあくまで追加の経路）。
-    if (notifyhub.enabled()) {
+    const shopline = require('./shopline');
+    if (notifyhub.enabled() || shopline.configured()) {
       try {
         const fresh = db.prepare('SELECT * FROM tenants WHERE id=?').get(t.id);
-        if (!fresh.notify_code) await notifyhub.ensureRecipient(db, fresh);
+        if (notifyhub.enabled() && !fresh.notify_code && !shopline.linkedUsers(db, t.id).length) await notifyhub.ensureRecipient(db, fresh);
         const target = db.prepare('SELECT * FROM tenants WHERE id=?').get(t.id);
         const sources = buildSourceBreakdown(db, t.id, start, end);
-        const r = await notifyhub.notify(target, composeReportLine(target, ym, stats, sources), `keiro:${ym}`);
+        // Keiro専用の公式LINEにつながっているお店はそこへ、まだのお店は今までの通知ハブへ（2026-12-04）
+        const r = await shopline.notifyShop(db, target, composeReportLine(target, ym, stats, sources), `keiro:${ym}`);
         if (r.sent) logger.info('monthly report pushed to LINE', { tenant_id: t.id, month: ym });
       } catch (e) {
         logger.warn('monthly report LINE push error', { tenant_id: t.id, err: String((e && e.message) || e) });

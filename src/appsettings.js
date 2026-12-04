@@ -33,6 +33,13 @@ function applyToConfig(db) {
   if (appSecret) config.univapay.appSecret = appSecret;
   if (storeId) config.univapay.storeId = storeId;
   if (secret) config.univapay.webhookSecret = secret;
+  // Keiro専用の公式LINE（運営画面から入れた値。環境変数より優先）
+  const slId = getRaw(db, 'shop_line_channel_id');
+  const slSecret = getRaw(db, 'shop_line_channel_secret');
+  const slBasic = getRaw(db, 'shop_line_basic_id');
+  if (slId) config.shopLine.channelId = slId;
+  if (slSecret) config.shopLine.channelSecret = slSecret;
+  if (slBasic) config.shopLine.basicId = slBasic;
   // JWT＋ストアIDが揃っていれば課金連携を有効化（UNIVAPAY_ENABLED不要に）
   if (config.univapay.appJwt && config.univapay.storeId) config.univapay.enabled = true;
 }
@@ -91,4 +98,12 @@ function getValue(db, key) {
   try { ensureTable(db); return getRaw(db, key) || null; } catch { return null; }
 }
 
-module.exports = { init, saveUnivapay, status, setValue, getValue };
+/** Keiro専用の公式LINEの接続情報を保存する（暗号化）。保存後すぐ config へ反映。値は返さない。 */
+function saveShopLine(db, { channelId, channelSecret, basicId } = {}) {
+  if (channelId) setValue(db, 'shop_line_channel_id', String(channelId).trim());
+  if (channelSecret) setValue(db, 'shop_line_channel_secret', String(channelSecret).trim());
+  if (basicId) setValue(db, 'shop_line_basic_id', String(basicId).trim());
+  applyToConfig(db);
+}
+
+module.exports = { init, saveUnivapay, saveShopLine, status, setValue, getValue };

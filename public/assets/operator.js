@@ -435,5 +435,72 @@ document.getElementById('sup-send').addEventListener('click', async () => {
   } catch (e) { msg.className = 'msg err'; msg.textContent = '返信に失敗: ' + (e.message || e); }
 });
 
-async function refresh() { try { await Promise.all([loadStats(), loadTenants(), loadCodes(), loadBillingSettings(), loadUsage(), loadSupportThreads(), loadSupportKpi()]); } catch (e) { console.error(e); } }
+// ---- Keiroの公式LINE：お店とのつながり・お知らせ ----
+async function loadShopLine() {
+  const st = document.getElementById('sl-state'); const body = document.getElementById('sl-body');
+  if (!st || !body) return;
+  const r = await api('/shop-line');
+  st.textContent = !r.configured
+    ? 'まだ公式LINEが設定されていません（KEIRO_LINE_CHANNEL_ID・KEIRO_LINE_CHANNEL_SECRET・KEIRO_LINE_BASIC_ID）。'
+    : `公式LINE ${r.basic_id || ''}　今月このLINEから送った数：${fmtInt(r.month_sent)} / 上限 ${fmtInt(r.monthly_cap)}${r.paused ? '　※いまは送信を止めています' : ''}`;
+  body.textContent = '';
+  for (const s of r.shops) {
+    body.appendChild(el('tr', null, [
+      el('td', { text: s.name + (s.status === 'active' ? '' : '（停止）') }),
+      el('td', { text: s.linked ? 'つながっている' : '未連携' }),
+      el('td', { text: s.linked_names.join('、') || '–' }),
+      el('td', { class: 'num', text: fmtInt(s.new_friends) }),
+      el('td', { class: 'num', text: fmtInt(s.active_friends) }),
+      el('td', { class: 'num', text: fmtInt(s.clicks) }),
+      el('td', { class: 'num', text: fmtInt(s.broadcasts) }),
+    ]));
+  }
+}
+function initShopLineAnnounce() {
+  const pv = document.getElementById('sl-preview'); const send = document.getElementById('sl-send');
+  const ta = document.getElementById('sl-text'); const msg = document.getElementById('sl-msg');
+  if (!pv || !send || !ta) return;
+  const post = (confirm) => api('/shop-line/announce', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: ta.value, confirm }) });
+  ta.addEventListener('input', () => { send.disabled = true; }); // 本文を変えたら、もう一度送り先を確かめる
+  pv.addEventListener('click', async () => {
+    msg.className = 'msg'; msg.textContent = '確かめています…'; send.disabled = true;
+    try {
+      const r = await post(false);
+      if (!r.recipients) { msg.className = 'msg err'; msg.textContent = 'つながっているお店がまだありません。'; return; }
+      msg.textContent = `送り先：${r.shops.join('、')}（${r.recipients}人）。今月の送った数 ${r.month_sent} / 上限 ${r.monthly_cap}。よければ「この内容で送る」を押してください。送ったお知らせは取り消せません。`;
+      send.disabled = false;
+    } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; }
+  });
+  send.addEventListener('click', async () => {
+    if (!window.confirm('この内容で、つながっているお店へ送ります。よろしいですか？')) return;
+    send.disabled = true; msg.className = 'msg'; msg.textContent = '送っています…';
+    try {
+      const r = await post(true);
+      const ng = r.shops.filter((x) => !x.sent);
+      msg.className = ng.length ? 'msg err' : 'msg ok';
+      msg.textContent = `${r.sent}店に送りました。` + (ng.length ? ` 送れなかったお店：${ng.map((x) => `${x.shop}（${x.reason}）`).join('、')}` : '');
+      loadShopLine().catch(() => {});
+    } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; }
+  });
+}
+function initShopLineConnect() {
+  const btn = document.getElementById('sl-connect'); const msg = document.getElementById('sl-connect-msg');
+  if (!btn) return;
+  btn.addEventListener('click', async () => {
+    const cid = document.getElementById('sl-cid'); const sec = document.getElementById('sl-csec');
+    btn.disabled = true; msg.className = 'msg'; msg.textContent = 'つないでいます…';
+    try {
+      const r = await api('/shop-line/connect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ channel_id: cid.value, channel_secret: sec.value }) });
+      sec.value = '';
+      msg.className = (r.webhook_ok && r.menu_ok) ? 'msg ok' : 'msg err';
+      msg.textContent = `「${r.name}」（${r.basic_id}）とつながりました。受け口の登録：${r.webhook_ok ? '済み' : 'できませんでした'}／下のメニュー：${r.menu_ok ? '反映しました' : 'できませんでした（' + (r.menu_step || '') + '）'}`;
+      loadShopLine().catch(() => {});
+    } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; }
+    btn.disabled = false;
+  });
+}
+document.addEventListener('DOMContentLoaded', initShopLineAnnounce);
+document.addEventListener('DOMContentLoaded', initShopLineConnect);
+
+async function refresh() { try { await Promise.all([loadShopLine().catch(() => {}), loadStats(), loadTenants(), loadCodes(), loadBillingSettings(), loadUsage(), loadSupportThreads(), loadSupportKpi()]); } catch (e) { console.error(e); } }
 refresh();

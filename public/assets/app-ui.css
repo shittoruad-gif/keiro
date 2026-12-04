@@ -189,3 +189,20 @@ body { font-family: "Noto Sans JP", -apple-system, BlinkMacSystemFont, "Hiragino
   #inbox-threads { flex: 1 1 100% !important; min-width: 0 !important; width: 100%; max-height: 300px !important; }
   #inbox-threads + * { flex: 1 1 100% !important; min-width: 0 !important; }
 }
+
+/* Keiroの公式LINEとつなぐ（ホーム） */
+.shopline-card { background: #fff; border: 1px solid #a9d8d8; border-radius: var(--radius); padding: 16px 18px; margin: 0 0 16px; box-shadow: 0 1px 2px rgba(14,42,56,.04); }
+.shopline-head { display: flex; align-items: baseline; gap: 10px; font-size: 17px; color: var(--brand-dark); }
+.shopline-state { margin-left: auto; font-size: 12px; font-weight: 700; padding: 2px 10px; border-radius: 99px; background: var(--warn-soft); color: #7a4c00; white-space: nowrap; }
+.shopline-card.is-linked .shopline-state { background: var(--brand-soft); color: var(--brand-dark); }
+.shopline-lead { margin: 6px 0 12px; font-size: 14px; color: var(--ink-2); }
+.shopline-body { display: flex; gap: 18px; align-items: flex-start; }
+.shopline-do { flex: 1; min-width: 0; }
+.shopline-steps { margin: 10px 0 6px 20px; padding: 0; font-size: 14px; color: var(--ink-2); }
+.shopline-note { font-size: 12px; color: var(--ink-3); margin: 6px 0 0; }
+.shopline-qr { flex: none; width: 160px; height: 160px; border: 1px solid var(--line); border-radius: 10px; }
+.shopline-linked { margin: 10px 0 0; font-size: 13px; color: var(--ink-2); }
+.shopline-linked:empty { display: none; }
+.shopline-card.is-linked .shopline-steps, .shopline-card.is-linked .shopline-note { display: none; }
+@media (max-width: 720px) { .shopline-qr { display: none; } .shopline-do .btn { width: 100%; text-align: center; } }
+@media (max-width: 720px) { .pc-only { display: none; } }

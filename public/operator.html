@@ -26,6 +26,29 @@
       <div class="kpi"><div class="kpi-label">未対応の質問</div><div class="kpi-val" id="kpi-support" style="color:#b45309">–</div></div>
     </section>
 
+    <section class="panel" id="shopline-panel">
+      <h2>Keiroの公式LINE（お店とのつながり・お知らせ）</h2>
+      <p class="hint" id="sl-state">読み込み中…</p>
+      <table class="grid">
+        <thead><tr><th>お店</th><th>LINE</th><th>つながっている方</th><th class="num">今月の友だち増</th><th class="num">つながっている友だち</th><th class="num">今月のリンク</th><th class="num">今月のお知らせ</th></tr></thead>
+        <tbody id="sl-body"><tr><td colspan="7" class="empty">読み込み中…</td></tr></tbody>
+      </table>
+      <details id="sl-connect-box" style="margin:14px 0">
+        <summary style="cursor:pointer;font-weight:700;font-size:13px">公式LINE「Keiro（ケイロ）」をつなぐ・つなぎ直す</summary>
+        <p class="hint" style="margin:8px 0">LINE公式アカウントの管理画面（設定 → Messaging API）にある Channel ID と Channel secret を入れてください。受け口（Webhook）の登録と、トークの下のメニューの反映まで自動で行います。LINEの管理画面の「応答設定」で、Webhook をオン・応答メッセージとあいさつメッセージをオフにしてください。</p>
+        <div class="form">
+          <div class="field"><label>Channel ID（数字）</label><input id="sl-cid" inputmode="numeric" autocomplete="off"></div>
+          <div class="field"><label>Channel secret（英数字32文字）</label><input id="sl-csec" type="password" autocomplete="off"></div>
+          <div class="field actions"><button type="button" id="sl-connect">つなぐ</button></div>
+        </div>
+        <p class="msg" id="sl-connect-msg"></p>
+      </details>
+      <h3 style="font-size:14px;margin:18px 0 6px">お店へお知らせを送る（つながっているお店だけに届きます）</h3>
+      <div class="field"><textarea id="sl-text" rows="6" maxlength="2000" placeholder="お知らせの本文" style="width:100%;border:1px solid var(--line);border-radius:6px;padding:9px 10px;font-size:14px"></textarea></div>
+      <p style="margin:8px 0"><button type="button" class="ghost" id="sl-preview">送り先を確かめる</button> <button type="button" id="sl-send" disabled>この内容で送る</button></p>
+      <p class="msg" id="sl-msg"></p>
+    </section>
+
     <section class="panel">
       <h2>📊 利用状況（クライアントがどれだけ使えているか）</h2>
       <p class="hint">全院合算の直近30日（<span style="color:#0f7a6b;font-weight:700">■友だち追加</span> / <span style="color:#94a3b8;font-weight:700">■クリック</span>）と、院ごとの利用度です。<b>利用度が低い院＝フォローアップ推奨</b>。行をクリックすると院別の推移が開きます。</p>

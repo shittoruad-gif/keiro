@@ -221,6 +221,9 @@ async function handleInbound(db, tenant, text, opts = {}) {
     // 承認待ちが無いのに「OK」だけ届いた場合は、ご用件として扱う（宙に浮かせない）
   }
 
+  // 専用の公式LINEでは、ふつうの書き込みをいきなり修正依頼に数えない（月1回の約束があるため、先に確かめる）。
+  if (opts.confirmChange) return { kind: 'needs_confirm' };
+
   const rec = recordChangeRequest(db, tenant.id, text, now);
   await notifyOps(
     `【修正依頼】${tenant.name || tenant.id}（今月${rec.seq}件目）\n\n`
