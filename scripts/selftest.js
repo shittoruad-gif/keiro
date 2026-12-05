@@ -2711,6 +2711,53 @@ await check('見張り: 重なっていそうな予約・お客様の不安の�
   } finally { config.operator.email = savedOp; }
 });
 
+await check('写真のカードで選ぶ一覧（menu）: 商品×サイズに展開・押して選ぶ画面・選ばなければ「ほかのご希望」が要る・一覧と合計・前の文字の予約も出る（2026-12-05 モンテローザ様 ホールケーキ）', async () => {
+  const rsv = require('../src/reservations');
+  const db = freshDb();
+  const menu = { label: 'ご希望のケーキ', type: 'menu', required: false, max: 5, or: 'その他のケーキ・飾りのご希望', products: [
+    { name: '生クリームケーキ', image: 'https://example.com/a.jpg', desc: '苺をサンド', sizes: [{ label: '3号', note: '直径9cm', price: 1630 }, { label: '5号', note: '直径15cm', price: 3850 }] },
+    { name: '生チョコ<b>', image: 'javascript:alert(1)', desc: '', sizes: [{ label: '4号', note: '', price: 3130 }, { label: '', price: 1 }] },
+    { name: '', sizes: [{ label: '3号', price: 1 }] },
+  ] };
+  const f = forms.createForm(db, TENANT, { name: 'whole', title: 'ホールケーキのご予約', fields: [
+    menu, { label: 'お名前', type: 'text', required: true }, { label: '電話番号', type: 'text', required: true },
+    { label: '受け取り日', type: 'radio', options: ['12月10日（木）'], required: true },
+    { label: 'その他のケーキ・飾りのご希望', type: 'textarea', required: false } ] });
+  const saved = JSON.parse(db.prepare('SELECT fields_json FROM forms WHERE id=?').get(f.id).fields_json);
+  assert.strictEqual(saved[0].type, 'menu'); assert.strictEqual(saved[0].products.length, 2, '名前のない商品は外す');
+  assert.strictEqual(saved[0].products[1].image, '', 'https でない画像は外す'); assert.strictEqual(saved[0].products[1].sizes.length, 1, '名前のないサイズは外す');
+  const ex = forms.expandFields(saved);
+  assert.deepStrictEqual(ex.filter((x) => x.menu).map((x) => x.label), ['生クリームケーキ 3号（直径9cm） 1,630円', '生クリームケーキ 5号（直径15cm） 3,850円', '生チョコ<b> 4号 3,130円']);
+  assert.deepStrictEqual(forms.expandFields(ex).map((x) => x.label), ex.map((x) => x.label), '展開済みを渡しても同じ');
+
+  const page = forms.renderPublicPage({ ...f, fields: saved }, '店');
+  assert.ok(page.includes('class="mcard"') && page.includes('ほしいサイズを押してください') && page.includes('id="mbar"') && page.includes('id="after-menu"'), 'カード・下の合計・入力へ進む');
+  assert.ok(page.includes('<img src="https://example.com/a.jpg"') && !page.includes('javascript:alert') && !page.includes('生チョコ<b>') && page.includes('生チョコ&lt;b&gt;'), '画像はhttpsだけ・名前はエスケープ');
+  assert.ok(page.includes('name="q0"') && page.includes('name="q2"') && page.includes('name="q3"') && page.includes('name="q6"') && page.includes('data-price="3850"'), '入力の番号は展開後の並び');
+  assert.ok(!page.includes('ご希望の数をお選びください'), '前の「数を選ぶ」見出しは出さない');
+  assert.ok(page.includes('ほかのケーキ・飾りのご希望は、下の「その他のケーキ・飾りのご希望」に'));
+
+  const base = { q3: '岡田', q4: '090', q5: '12月10日（木）' };
+  assert.throws(() => forms.submitAnswer(db, { ...f, fields: saved }, { ...base }, null), /ケーキを選ぶか、「その他のケーキ・飾りのご希望」にご記入ください/);
+  const a = forms.submitAnswer(db, { ...f, fields: saved }, { ...base, q1: '2台', q2: '1台', _k: 'a1' }, null);
+  const b = forms.submitAnswer(db, { ...f, fields: saved }, { ...base, q6: 'フルーツタルト5号', _k: 'b1' }, null);
+  assert.ok(a.answers['生クリームケーキ 5号（直径15cm） 3,850円'] === '2台' && a.answers['生クリームケーキ 3号（直径9cm） 1,630円'] === '');
+  assert.throws(() => forms.submitAnswer(db, { ...f, fields: saved }, { ...base, q1: '9台', _k: 'c1' }, null), /ケーキを選ぶか/, '選択肢にない台数は選ばなかった扱い');
+  // 前の形（ケーキを文字で書いていた）の予約
+  db.prepare('INSERT INTO form_answers (id, form_id, tenant_id, answers_json, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run('fa_old000000001', f.id, TENANT, JSON.stringify({ 'お名前': '前の方', 'ご希望のケーキ（種類・サイズ・台数）': '生クリーム 6号 1台', '受け取り日': '12月10日（木）' }), Date.now());
+  const data = rsv.listForForm(db, TENANT, f.id);
+  const ra = data.rows.find((r) => r.id === a.answer_id), rb = data.rows.find((r) => r.id === b.answer_id), ro = data.rows.find((r) => r.id === 'fa_old000000001');
+  assert.ok(ra.itemText.includes('生クリームケーキ 5号（直径15cm） 3,850円　2台') && ra.itemText.includes('生チョコ<b> 4号 3,130円　1台') && !ra.itemText.includes('3号（直径9cm）') && ra.qty === 3, ra.itemText);
+  assert.strictEqual(rsv.totalYen(ra), 10830, '合計＝3,850×2＋3,130');
+  assert.ok(rb.itemText.includes('その他のケーキ・飾りのご希望：フルーツタルト5号'), '「ほかのご希望」も一覧に出る');
+  assert.ok(ro.itemText.includes('ご希望のケーキ（種類・サイズ・台数）：生クリーム 6号 1台'), '前の形の予約の中身も出る');
+  const html = rsv.renderStaffPage({ tenantName: '店', form: data.form, rows: data.rows, actionBase: '/x', ops: [] });
+  assert.ok(html.includes('生クリームケーキ 5号（直径15cm） 3,850円：2台'), '日にちごとの台数');
+  const pp = rsv.renderPaidPage({ tenantName: '店', row: ra, actionBase: '/x', sameRows: [] });
+  assert.ok(pp.includes('お支払いの合計<b>10,830円</b>'));
+});
+
 await check('お渡し当日の「来店済み」: LINEは送らず印を付ける・来店未／来店済と受け取り日で絞れる・戻せる・キャンセルには付かない（2026-11-12 岡田さん）', async () => {
   const rsv = require('../src/reservations');
   const db = freshDb();

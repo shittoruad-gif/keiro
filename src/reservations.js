@@ -62,7 +62,7 @@ function qtyOf(v) {
 function listForForm(db, tenantId, formId) {
   const f = db.prepare('SELECT * FROM forms WHERE id = ? AND tenant_id = ?').get(formId, tenantId);
   if (!f) return null;
-  const fields = JSON.parse(f.fields_json || '[]');
+  const fields = require('./forms').expandFields(JSON.parse(f.fields_json || '[]')); // menu は商品×サイズの qty に展開
   const keys = pickKeys(fields);
   const rows = db.prepare('SELECT * FROM form_answers WHERE form_id = ? AND tenant_id = ? ORDER BY created_at').all(formId, tenantId)
     .map((a) => {
@@ -83,6 +83,11 @@ function listForForm(db, tenantId, formId) {
     for (const r of rows) {
       r.items = keys.qtyFields.filter((l) => r.answers[l]).map((l) => ({ name: l, qty: qtyOf(r.answers[l]), text: r.answers[l] }));
       r.lines = r.items.map((it) => `${it.name}　${it.text}`);
+      // 選ぶ形に変える前の予約（ケーキを文字で書いていた）や、「ほかのご希望」に書いた分も一覧に出す
+      for (const [k, v] of Object.entries(r.answers)) {
+        if (keys.qtyFields.includes(k) || !String(v || '').trim() || k === keys.name || k === keys.phone || k === keys.date || k === keys.time) continue;
+        if (/ご希望のケーキ|ほかのケーキ|その他のケーキ/.test(k)) r.lines.push(`${k}：${String(v).trim()}`);
+      }
       r.itemText = r.lines.join('\n');
       r.item = r.items.map((it) => it.name).join('、');
       r.qty = r.items.reduce((a, it) => a + it.qty, 0);

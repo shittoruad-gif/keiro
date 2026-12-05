@@ -88,7 +88,7 @@ async function scanDuplicates(db, opts = {}) {
   for (const fid of formIds) {
     const f = db.prepare('SELECT * FROM forms WHERE id = ?').get(fid);
     if (!f) continue;
-    let fields; try { fields = JSON.parse(f.fields_json || '[]'); } catch { continue; }
+    let fields; try { fields = require('./forms').expandFields(JSON.parse(f.fields_json || '[]')); } catch { continue; }
     const keys = rsv.pickKeys(fields);
     if (!keys.date) continue; // 受け取り日のあるフォーム（予約）だけ
     const t = db.prepare('SELECT owner_line_user_id FROM tenants WHERE id = ?').get(f.tenant_id) || {};

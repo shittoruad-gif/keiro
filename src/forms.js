@@ -10,8 +10,45 @@ const friends = require('./friends');
 
 // qty = 商品ごとの数（選択肢は「1台,2台…」）。何も選ばない＝0。qty が1つでも必須なら「qty のどれか1つ以上」を必須とする（2026-10-11 モンテローザ様：1回で複数の種類を予約）
 // date = 受け取り日（お店のお休みを除いた営業日だけを選択肢に出す・businessdays.js）2026-10-31
-const FIELD_TYPES = new Set(['text', 'textarea', 'select', 'radio', 'checkbox', 'birthday', 'qty', 'date']);
+// menu = 写真のカードを押して選ぶ商品の一覧（商品ごとに写真・説明・サイズと値段）。保存は1つの欄だが、受け付け・一覧・集計では
+//        「商品 サイズ（補足）値段」の qty の欄に展開して扱う（expandFields）。2026-12-05 モンテローザ様 ホールケーキ
+const FIELD_TYPES = new Set(['text', 'textarea', 'select', 'radio', 'checkbox', 'birthday', 'qty', 'date', 'menu']);
 const MAX_FIELDS = 20;
+
+function cleanStr(v, n) { return String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n); }
+
+function normalizeMenu(f) {
+  const products = (Array.isArray(f.products) ? f.products : []).slice(0, 12).map((p) => ({
+    name: cleanStr(p && p.name, 40),
+    image: /^https:\/\/[^\s"'<>]+$/.test(String((p && p.image) || '')) ? String(p.image).slice(0, 500) : '',
+    desc: cleanStr(p && p.desc, 200),
+    sizes: (Array.isArray(p && p.sizes) ? p.sizes : []).slice(0, 8).map((z) => ({
+      label: cleanStr(z && z.label, 20), note: cleanStr(z && z.note, 30),
+      price: Math.max(0, Math.min(1000000, parseInt(z && z.price, 10) || 0)),
+    })).filter((z) => z.label),
+  })).filter((p) => p.name && p.sizes.length);
+  const max = Math.max(1, Math.min(20, parseInt(f.max, 10) || 5));
+  return { products, max, or: cleanStr(f.or, 100) };
+}
+
+/** メニューの1行（商品×サイズ）の名前。値段を入れておくと、代済の確かめで合計が出る（reservations.totalYen）。 */
+function menuItemLabel(p, z) {
+  return `${p.name} ${z.label}${z.note ? `（${z.note}）` : ''}${z.price ? ` ${z.price.toLocaleString('ja-JP')}円` : ''}`;
+}
+
+/** menu の欄を qty の欄に展開する（menu が無ければそのまま返す・展開済みを渡しても同じ）。 */
+function expandFields(fields) {
+  const out = [];
+  (Array.isArray(fields) ? fields : []).forEach((f, gi) => {
+    if (!f || f.type !== 'menu') { out.push(f); return; }
+    const opts = []; for (let n = 1; n <= (f.max || 5); n++) opts.push(`${n}台`);
+    (f.products || []).forEach((p, pi) => (p.sizes || []).forEach((z, si) => out.push({
+      label: menuItemLabel(p, z), type: 'qty', options: opts, required: !!f.required,
+      menu: { group: gi, p: pi, s: si, title: f.label, or: f.or || '' },
+    })));
+  });
+  return out;
+}
 
 function normalizeFields(fields) {
   const out = [];
@@ -23,6 +60,7 @@ function normalizeFields(fields) {
       ? (Array.isArray(f.options) ? f.options : String(f.options || '').split(','))
           .map((o) => String(o).trim()).filter(Boolean).slice(0, 20)
       : [];
+    if (type === 'menu') { out.push({ label, type, options: [], required: !!f.required, ...normalizeMenu(f) }); continue; }
     out.push({ label, type, options, required: !!f.required });
   }
   return out;
@@ -123,10 +161,36 @@ ${tenantName ? `<p style="margin-top:14px;color:#888;font-size:13px">${escapeHtm
 }
 
 /** 公開フォームページのHTML。 */
+/** 写真のカードを押して選ぶ一覧（menu）。select は JS が無いときの予備（JS があれば隠して、カードのボタンで動かす）。 */
+function renderMenuBlock(raw, items) {
+  const cards = (raw.products || []).map((p, pi) => {
+    const rows = (p.sizes || []).map((z, si) => {
+      const it = items.find((x) => x.f.menu.p === pi && x.f.menu.s === si);
+      if (!it) return '';
+      const opts = ['<option value="">－</option>'].concat(it.f.options.map((o) => `<option>${escapeHtml(o)}</option>`)).join('');
+      return `<div class="sz" data-i="${it.i}" data-price="${z.price}" data-name="${escapeHtml(`${p.name} ${z.label}`)}">
+<span class="szl">${escapeHtml(z.label)}<span class="szn">${z.note ? `（${escapeHtml(z.note)}）` : ''}</span></span><span class="szp">${z.price ? `${z.price.toLocaleString('ja-JP')}円` : ''}</span>
+<span class="szc"><button type="button" class="szb" data-d="-1" aria-label="${escapeHtml(`${p.name} ${z.label}を1つ減らす`)}">－</button><b class="szn2">0台</b><button type="button" class="szb" data-d="1" aria-label="${escapeHtml(`${p.name} ${z.label}を1つ増やす`)}">＋</button></span>
+<select name="q${it.i}" aria-label="${escapeHtml(it.f.label)}">${opts}</select></div>`;
+    }).join('');
+    return `<div class="mcard">${p.image ? `<img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.name)}" loading="lazy">` : ''}<div class="mcb"><div class="mname">${escapeHtml(p.name)}</div>${p.desc ? `<div class="mdesc">${escapeHtml(p.desc)}</div>` : ''}${rows}</div></div>`;
+  }).join('');
+  return `<div class="menu" data-max="${raw.max || 5}"><label class="q">${escapeHtml(raw.label)}${raw.required ? ' <span class="req">1つ以上</span>' : ''}</label>
+<div class="mhint">ほしいサイズを押してください</div>${cards}${raw.or ? `<div class="mor">ほかのケーキ・飾りのご希望は、下の「${escapeHtml(raw.or)}」にご記入ください。</div>` : ''}</div><div id="after-menu"></div>`;
+}
+
 function renderPublicPage(form, tenantName) {
-  const qtyIdx = form.fields.map((f, i) => (f.type === 'qty' ? i : -1)).filter((i) => i >= 0);
-  const qtyReq = form.fields.some((f) => f.type === 'qty' && f.required);
-  const fields = form.fields.map((f, i) => {
+  const raw = form.fields;
+  const ex = expandFields(raw);
+  const hasMenu = ex.some((f) => f.menu);
+  const qtyIdx = ex.map((f, i) => (f.type === 'qty' && !f.menu ? i : -1)).filter((i) => i >= 0);
+  const qtyReq = ex.some((f) => f.type === 'qty' && !f.menu && f.required);
+  const fields = ex.map((f, i) => {
+    if (f.menu) {
+      if (f.menu.p !== 0 || f.menu.s !== 0) return '';
+      const items = ex.map((x, j) => ({ f: x, i: j })).filter((x) => x.f.menu && x.f.menu.group === f.menu.group);
+      return renderMenuBlock(raw[f.menu.group], items);
+    }
     if (f.type === 'qty') {
       const head = i === qtyIdx[0] ? `<label class="q">ご希望の数をお選びください${qtyReq ? ' <span class="req">1つ以上</span>' : ''}</label>` : '';
       const opts = ['<option value="">－</option>'].concat(f.options.map((o) => `<option>${escapeHtml(o)}</option>`)).join('');
@@ -183,6 +247,22 @@ form{background:#fff;border-radius:16px;padding:22px 18px;box-shadow:0 2px 8px r
 .req{color:#b3402c;font-size:11px;font-weight:700}
 input[type=text],textarea,select{width:100%;padding:10px;border:1px solid #cfd8e3;border-radius:8px;font-size:15px}
 .radios{display:flex;flex-direction:column;gap:6px}
+.menu{margin:0 -6px 6px}.mhint{font-size:13px;color:#8a1f25;font-weight:700;margin:0 0 10px}
+.mcard{display:flex;background:#fbf8f4;border:1px solid #eee4d8;border-radius:12px;overflow:hidden;margin-bottom:10px}
+.mcard img{width:92px;object-fit:cover;flex:none;background:#eee}.mcb{flex:1;min-width:0;padding:10px 10px 4px}
+.mname{font-family:'Hiragino Mincho ProN',serif;font-weight:700;color:#8a1f25;font-size:17px;margin-bottom:3px}.mdesc{font-size:12px;color:#6e655d;line-height:1.5;margin-bottom:6px}
+.sz{display:flex;align-items:center;gap:4px;background:#fff;border:1.5px solid #e6ddd2;border-radius:9px;padding:7px 8px;margin-bottom:6px;cursor:pointer;min-height:42px}
+.szl{flex:1;font-size:12px;color:#5a4e46;white-space:nowrap}.szp{font-weight:700;font-size:15px;white-space:nowrap}
+.szc{display:none;align-items:center;gap:6px}.szb{width:30px;height:30px;border-radius:50%;border:1.5px solid #12a15a;background:#fff;color:#12a15a;font-size:17px;font-weight:700;line-height:1;padding:0;margin:0;display:inline-block}
+.szn2{min-width:34px;text-align:center;color:#12a15a;font-size:14px}
+.sz select{width:84px;flex:none;padding:6px}
+.mjs .sz select{display:none}.mjs .sz.on{border-color:#12a15a;background:#eefaf3}.mjs .sz.on .szc{display:flex}.mjs .sz.on .szp,.mjs .sz.on .szn{display:none}.mjs .sz.on .szl{font-size:15px;font-weight:700;color:#12a15a}
+.mor{font-size:12.5px;color:#6e655d;line-height:1.6;margin:2px 2px 4px}
+.mbar{display:none}.mjs .mbar{display:block;position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #ddd;padding:9px 16px 12px;box-shadow:0 -4px 14px rgba(0,0,0,.08);z-index:10}
+.mbi{max-width:560px;margin:0 auto}.msel{font-size:12.5px;color:#5a4e46;line-height:1.5;max-height:38px;overflow:hidden}.msel.none{color:#999}
+.mrow{display:flex;align-items:center;justify-content:space-between;margin-top:5px}.mtot{font-size:13px;color:#666}.mtot b{font-size:21px;color:#333;margin-left:4px}
+#mgo{width:auto;margin:0;background:#0f7a6b;color:#fff;border:0;border-radius:10px;padding:10px 18px;font-size:15px;font-weight:700}
+.mjs body{padding-bottom:110px}
 .bday{display:flex;gap:8px}
 .bday select{flex:1}
 .radio{font-size:14px}
@@ -202,6 +282,18 @@ ${fields}
 <button type="submit">送信する</button>
 </form>
 <p class="foot">${escapeHtml(tenantName || '')}</p>
+${hasMenu ? `<div class="mbar" id="mbar"><div class="mbi"><div class="msel" id="msel">まだ選ばれていません</div><div class="mrow"><span class="mtot">合計<b id="mtot">0円</b></span><button type="button" id="mgo">入力へ進む</button></div></div></div>
+<script>(function(){var R=document.documentElement;R.classList.add('mjs');
+function yen(v){return v.toLocaleString('ja-JP')+'円';}
+function draw(){var t=0,L=[];document.querySelectorAll('.sz').forEach(function(z){var s=z.querySelector('select'),n=parseInt(s.value,10)||0;
+z.classList.toggle('on',n>0);z.querySelector('.szn2').textContent=n+'台';if(n){t+=n*(Number(z.dataset.price)||0);L.push(z.dataset.name+'×'+n);}});
+document.getElementById('mtot').textContent=yen(t);var e=document.getElementById('msel');e.textContent=L.length?L.join('、'):'まだ選ばれていません';e.classList.toggle('none',!L.length);}
+function setN(z,n){var s=z.querySelector('select'),max=s.options.length-1;n=Math.max(0,Math.min(max,n));s.value=n?s.options[n].value:'';draw();}
+document.querySelectorAll('.sz').forEach(function(z){z.addEventListener('click',function(e){var s=z.querySelector('select'),n=parseInt(s.value,10)||0;
+var b=e.target.closest('.szb');if(b){setN(z,n+Number(b.dataset.d));return;}if(e.target.tagName==='SELECT')return;setN(z,n+1);});
+z.querySelector('select').addEventListener('change',draw);});
+document.getElementById('mgo').addEventListener('click',function(){var a=document.getElementById('after-menu');if(a)window.scrollTo(0,a.getBoundingClientRect().top+window.pageYOffset-8);});
+window.addEventListener('pageshow',draw);draw();})();</script>` : ''}
 <script>(function(){var f=document.querySelector('form'),b=f&&f.querySelector('button[type=submit]');if(!b)return;var t=b.textContent;
 f.addEventListener('submit',function(){setTimeout(function(){b.disabled=true;b.textContent='送信中…';},0);});
 window.addEventListener('pageshow',function(){b.disabled=false;b.textContent=t;});})();</script>
@@ -230,7 +322,8 @@ h2{color:#0f7a6b;margin-bottom:10px}</style></head><body>
  * 回答を保存。uトークン（{form:ID}差し込みURL）があれば友だちを特定してタグ付与＋スコア加点。
  * @returns {{ok:true}|{error:string}}
  */
-function submitAnswer(db, form, body, uToken) {
+function submitAnswer(db, form0, body, uToken) {
+  const form = { ...form0, fields: expandFields(form0.fields) };
   const answers = {};
   let birthdayMMDD = null; // 生年月日項目があれば MM-DD を控えて友だちに自動登録
   form.fields.forEach((f, i) => {
@@ -268,6 +361,15 @@ function submitAnswer(db, form, body, uToken) {
     if (f.required && !v.trim()) throw Object.assign(new Error(`「${f.label}」は必須です`), { statusCode: 400 });
     answers[f.label] = v;
   });
+  // メニュー：何も選ばれていなければ、「ほかのご希望」の欄に書いてあるかを見る（どちらも空なら止める）
+  const groups = {};
+  for (const f of form.fields) if (f.menu) (groups[f.menu.group] = groups[f.menu.group] || []).push(f);
+  for (const g of Object.values(groups)) {
+    const m = g[0].menu;
+    if (m.or && !g.some((f) => answers[f.label]) && !String(answers[m.or] || '').trim()) {
+      throw Object.assign(new Error(`ケーキを選ぶか、「${m.or}」にご記入ください`), { statusCode: 400 });
+    }
+  }
   const qtyFields = form.fields.filter((f) => f.type === 'qty');
   if (qtyFields.some((f) => f.required) && !qtyFields.some((f) => answers[f.label])) {
     throw Object.assign(new Error('ご希望の数を1つ以上お選びください'), { statusCode: 400 });
@@ -343,4 +445,5 @@ module.exports = { normalizeMetaEvent,
   buildConfirmText, receiptNo,
   listForms, getForm, createForm, updateForm, deleteForm, listAnswers,
   renderPublicPage, renderDonePage, submitAnswer, renderErrorPage,
+  normalizeFields, expandFields, menuItemLabel,
 };
