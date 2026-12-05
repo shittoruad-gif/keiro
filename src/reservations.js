@@ -369,7 +369,7 @@ function renderEditPage({ tenantName, form, row, actionBase, error }) {
   const items = fields.map((f, i) => {
     if (f.type === 'birthday') return '';
     const v = cur[f.label] == null ? '' : String(cur[f.label]);
-    const label = `<label class="q">${esc(f.label)}</label>`;
+    const label = `<label class="q">${esc(f.label)}${f.closed ? '（受付終了）' : ''}</label>`;
     if (f.type === 'qty') {
       const opts = (f.options || []).slice();
       if (v && !opts.includes(v)) opts.unshift(v);

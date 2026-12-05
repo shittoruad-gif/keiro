@@ -2237,6 +2237,23 @@ await check('1回の予約で複数の種類（ケーキごとに台数を選ぶ
   const res = rsv.applyEdit(db, TENANT, f.id, a.answer_id, body);
   assert.deepStrictEqual(res.row.lines, ['フレジェ 15cm角 5,720円　1台', 'バスクチーズ 5号 3,600円　1台'], '生クリームをやめてフレジェを足せる');
   assert.throws(() => rsv.applyEdit(db, TENANT, f.id, a.answer_id, { ...body, q3: '', q4: '' }), /1つ以上/, '全部なしにはできない');
+
+  // 完売：欄は消さずに「受付終了」にする（2026-12-05 モンテローザ様：バスクチーズ完売）
+  const closedFields = f.fields.map((x) => (x.label.startsWith('バスクチーズ') ? { ...x, closed: true } : x));
+  const up = forms.updateForm(db, TENANT, f.id, { fields: closedFields });
+  assert.ok(!up.error && forms.getForm(db, TENANT, f.id).fields[4].closed === true, '受付終了の印が保存される');
+  const f2 = forms.getForm(db, TENANT, f.id);
+  const page2 = forms.renderPublicPage({ ...f2, fields: f2.fields }, '店');
+  assert.ok(!page2.includes('バスクチーズ') && (page2.match(/class="qrow"/g) || []).length === 2 && page2.includes('name="q5"'), '予約画面に出ない・ほかの欄の番号はそのまま');
+  const put2 = (b) => forms.submitAnswer(db, { ...f2, fields: f2.fields }, { q0: '田中', q1: '080', q5: '12月24日（木）', q6: '10:00〜12:00', ...b }, null);
+  assert.throws(() => put2({ q4: '1台' }), /1つ以上/, '古い画面からバスクチーズだけ送られても受け付けない');
+  const b2 = put2({ q2: '1台', q4: '1台' });
+  assert.strictEqual(JSON.parse(db.prepare('SELECT answers_json j FROM form_answers WHERE id=?').get(b2.answer_id).j)['バスクチーズ 5号 3,600円'], '', 'ほかと一緒に送られてもバスクチーズは入らない');
+  const data2 = rsv.listForForm(db, TENANT, f.id);
+  assert.deepStrictEqual(data2.rows.find((x) => x.id === a.answer_id).lines, ['フレジェ 15cm角 5,720円　1台', 'バスクチーズ 5号 3,600円　1台'], '前の予約のバスクチーズは一覧に残る');
+  assert.strictEqual(rsv.summarize(data2.rows).table['12月24日（木）|10:00〜12:00']['バスクチーズ 5号 3,600円'], 1, '集計にも残る');
+  const ed2 = rsv.renderEditPage({ tenantName: 'x', form: data2.form, row: data2.rows.find((x) => x.id === a.answer_id), actionBase: '' });
+  assert.ok(ed2.includes('バスクチーズ 5号 3,600円（受付終了）'), 'お店の変更画面では残して「受付終了」と出る');
 });
 
 await check('予約の台数・受付開始前・フォーム上の画像（2026-10-11 モンテローザ様のケーキ確定）', () => {

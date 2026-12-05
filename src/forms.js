@@ -60,8 +60,9 @@ function normalizeFields(fields) {
       ? (Array.isArray(f.options) ? f.options : String(f.options || '').split(','))
           .map((o) => String(o).trim()).filter(Boolean).slice(0, 20)
       : [];
-    if (type === 'menu') { out.push({ label, type, options: [], required: !!f.required, ...normalizeMenu(f) }); continue; }
-    out.push({ label, type, options, required: !!f.required });
+    const closed = f.closed === true ? { closed: true } : {}; // 受付終了（完売）。前の回答は一覧・集計に残す
+    if (type === 'menu') { out.push({ label, type, options: [], required: !!f.required, ...closed, ...normalizeMenu(f) }); continue; }
+    out.push({ label, type, options, required: !!f.required, ...closed });
   }
   return out;
 }
@@ -183,9 +184,10 @@ function renderPublicPage(form, tenantName) {
   const raw = form.fields;
   const ex = expandFields(raw);
   const hasMenu = ex.some((f) => f.menu);
-  const qtyIdx = ex.map((f, i) => (f.type === 'qty' && !f.menu ? i : -1)).filter((i) => i >= 0);
-  const qtyReq = ex.some((f) => f.type === 'qty' && !f.menu && f.required);
+  const qtyIdx = ex.map((f, i) => (f.type === 'qty' && !f.menu && !f.closed ? i : -1)).filter((i) => i >= 0);
+  const qtyReq = ex.some((f) => f.type === 'qty' && !f.menu && !f.closed && f.required);
   const fields = ex.map((f, i) => {
+    if (f.closed) return ''; // 受付終了（完売）の欄は出さない（番号 q{i} はずらさない）
     if (f.menu) {
       if (f.menu.p !== 0 || f.menu.s !== 0) return '';
       const items = ex.map((x, j) => ({ f: x, i: j })).filter((x) => x.f.menu && x.f.menu.group === f.menu.group);
@@ -327,6 +329,7 @@ function submitAnswer(db, form0, body, uToken) {
   const answers = {};
   let birthdayMMDD = null; // 生年月日項目があれば MM-DD を控えて友だちに自動登録
   form.fields.forEach((f, i) => {
+    if (f.closed) { answers[f.label] = ''; return; } // 受付終了の欄は、古い画面から送られても受け付けない
     if (f.type === 'birthday') {
       const y = parseInt(body[`q${i}y`], 10);
       const m = parseInt(body[`q${i}m`], 10);
