@@ -1598,6 +1598,78 @@ function renderTrendChart(trend) {
   }
 }
 
+
+// =====================================================================
+// 週ごとのレポート（2026-12-03）。院はサーバー側でログイン中の院に固定される。
+// =====================================================================
+let wkState = null;
+function wkDiff(cur, prev, unit) {
+  if (prev == null) return '前の週の記録なし';
+  const d = cur - prev;
+  return '前の週 ' + fmtInt(prev) + unit + '（' + (d > 0 ? '+' : d < 0 ? '−' : '±') + fmtInt(Math.abs(d)) + '）';
+}
+async function loadWeekly(week) {
+  const title = document.getElementById('wk-title');
+  if (!title) return;
+  let r;
+  try { r = await api('/reports/weekly' + (week ? '?week=' + encodeURIComponent(week) : '')); }
+  catch (e) { title.textContent = '読み込めませんでした（' + ((e && e.message) || '') + '）'; return; }
+  wkState = r;
+  const s = r.stats, p = r.prev;
+  title.textContent = r.week.from.slice(0, 4) + '年 ' + r.week.label + ' の週' + (r.in_progress ? '（今週・集計中）' : '');
+  document.getElementById('wk-date').value = r.week.from;
+  document.getElementById('wk-prev').disabled = !r.prev_week;
+  document.getElementById('wk-next').disabled = !r.next_week;
+  document.getElementById('wk-friends').textContent = fmtInt(s.friends_added) + '人';
+  document.getElementById('wk-friends-diff').textContent = wkDiff(s.friends_added, p ? p.friends_added : null, '人');
+  document.getElementById('wk-rate').textContent = s.match_rate == null ? '—' : fmtPct(s.match_rate);
+  document.getElementById('wk-rate-sub').textContent = '経路が分かった ' + fmtInt(s.attributed) + '人' + (p && p.match_rate != null ? '／前の週 ' + fmtPct(p.match_rate) : '');
+  document.getElementById('wk-delivered').textContent = fmtInt(s.delivered) + '通';
+  document.getElementById('wk-delivered-sub').textContent = '一斉配信 ' + fmtInt(s.broadcasts) + '回・ステップ ' + fmtInt(s.step_sends) + '通';
+  document.getElementById('wk-forms').textContent = fmtInt(s.form_answers) + '件';
+  document.getElementById('wk-forms-sub').textContent = wkDiff(s.form_answers, p ? p.form_answers : null, '件');
+
+  const mb = document.getElementById('wk-media');
+  mb.innerHTML = '';
+  if (!r.media.length) mb.innerHTML = '<tr><td colspan="3" class="empty">この週に増えた友だちはいません</td></tr>';
+  for (const m of r.media) {
+    const tr = mb.insertRow();
+    tr.insertCell().textContent = m.label;
+    const c1 = tr.insertCell(); c1.className = 'num'; c1.textContent = fmtInt(m.n) + '人';
+    const c2 = tr.insertCell(); c2.className = 'num'; c2.textContent = p ? fmtInt(m.prev) + '人' : '—';
+  }
+  const ob = document.getElementById('wk-other');
+  ob.innerHTML = '';
+  const rows = [
+    ['計測リンクのクリック', 'clicks', '回'],
+    ['一斉配信で送った通数', 'broadcast_msgs', '通'],
+    ['ステップ配信で送った通数', 'step_sends', '通'],
+    ['メッセージ内リンクのタップ', 'url_clicks', '回'],
+    ['お客さまからのメッセージ', 'inbox_in', '件'],
+  ];
+  for (const [label, key, unit] of rows) {
+    const tr = ob.insertRow();
+    tr.insertCell().textContent = label;
+    const c1 = tr.insertCell(); c1.className = 'num'; c1.textContent = s[key] == null ? '—' : fmtInt(s[key]) + unit;
+    const c2 = tr.insertCell(); c2.className = 'num'; c2.textContent = !p || p[key] == null ? '—' : fmtInt(p[key]) + unit;
+  }
+  document.getElementById('wk-note').textContent = '結び付き率＝その週に増えた友だちのうち、どの広告・リンクから来たか分かった割合です。' + (r.clicks_note ? ' ' + r.clicks_note + '。' : '');
+}
+(function initWeekly() {
+  const el = document.getElementById('sec-weekly');
+  if (!el) return;
+  document.getElementById('wk-prev').addEventListener('click', () => wkState && wkState.prev_week && loadWeekly(wkState.prev_week));
+  document.getElementById('wk-next').addEventListener('click', () => wkState && wkState.next_week && loadWeekly(wkState.next_week));
+  document.getElementById('wk-latest').addEventListener('click', () => loadWeekly(null));
+  document.getElementById('wk-date').addEventListener('change', (e) => e.target.value && loadWeekly(e.target.value));
+  const q = new URLSearchParams(location.search);
+  const w = q.get('week');
+  loadWeekly(w && /^\d{4}-\d{2}-\d{2}$/.test(w) ? w : null).then(() => {
+    // お知らせのリンク（?week=）から来たときは、このレポートの所までスクロールする
+    if (w) setTimeout(() => el.scrollIntoView({ behavior: 'auto', block: 'start' }), 300);
+  });
+})();
+
 document.getElementById('ana-days').addEventListener('change', loadAnalytics);
 document.getElementById('ana-refresh').addEventListener('click', loadAnalytics);
 

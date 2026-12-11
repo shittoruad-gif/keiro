@@ -206,3 +206,22 @@ button:disabled { opacity: .5; cursor: default; }
   /* 画像・キャンバス(グラフ)も画面内に */
   img, canvas, svg, iframe, video { max-width: 100%; height: auto; }
 }
+
+/* 週ごとのレポート（2026-12-03） */
+.wk-nav { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 8px; }
+.wk-nav input[type=date] { font-size: 14px; max-width: 100%; min-width: 0; }
+.wk-title { font-weight: 700; margin: 4px 0 10px; overflow-wrap: anywhere; }
+.wk-kpis .kpi { min-width: 0; }
+.wk-kpis .kpi-label, .wk-kpis .kpi-sub { overflow-wrap: anywhere; }
+.wk-table td:first-child { overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .wk-nav input[type=date] { flex: 1 1 100%; order: -1; }
+  .wk-nav button { flex: 1 1 calc(33% - 8px); padding-left: 4px; padding-right: 4px; }
+  .wk-kpis .kpi-val { font-size: 22px; }
+}
+/* 3列だけの表なので、スマホでも横スクロールにせず画面幅に収める */
+@media (max-width: 720px) {
+  table.grid.wk-table { display: table; width: 100%; white-space: normal; -webkit-mask-image: none; mask-image: none; table-layout: fixed; }
+  table.grid.wk-table th, table.grid.wk-table td { padding: 8px 6px; }
+  table.grid.wk-table th.num, table.grid.wk-table td.num { width: 22%; white-space: nowrap; }
+}

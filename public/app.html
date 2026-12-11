@@ -368,6 +368,36 @@
     </section>
 
     <!-- 業種別テンプレート（プリセット） -->
+    <!-- 週ごとのレポート（2026-12-03・お客様レポート共通仕様） -->
+    <section class="panel" id="sec-weekly" data-group="home">
+      <h2>週ごとのレポート</h2>
+      <p class="hint">月曜〜日曜（日本時間）の1週間ごとの数字です。前の週と比べて、どこから友だちが来たかを確かめられます。毎週月曜の朝に先週分ができあがります。</p>
+      <div class="wk-nav">
+        <button type="button" class="ghost" id="wk-prev" aria-label="前の週">前の週</button>
+        <input type="date" id="wk-date" aria-label="週を選ぶ">
+        <button type="button" class="ghost" id="wk-next" aria-label="次の週">次の週</button>
+        <button type="button" class="ghost" id="wk-latest">先週に戻る</button>
+      </div>
+      <p class="wk-title" id="wk-title">読み込み中…</p>
+      <div class="kpis wk-kpis">
+        <div class="kpi"><div class="kpi-label">友だち追加</div><div class="kpi-val" id="wk-friends">–</div><div class="kpi-sub" id="wk-friends-diff"></div></div>
+        <div class="kpi"><div class="kpi-label">広告・リンクとの結び付き率</div><div class="kpi-val" id="wk-rate">–</div><div class="kpi-sub" id="wk-rate-sub"></div></div>
+        <div class="kpi"><div class="kpi-label">自動でお送りしたメッセージ</div><div class="kpi-val" id="wk-delivered">–</div><div class="kpi-sub" id="wk-delivered-sub"></div></div>
+        <div class="kpi"><div class="kpi-label">フォーム回答</div><div class="kpi-val" id="wk-forms">–</div><div class="kpi-sub" id="wk-forms-sub"></div></div>
+      </div>
+      <strong style="font-size:14px">どこから友だちが来たか（媒体別）</strong>
+      <table class="grid wk-table" style="margin:6px 0 14px">
+        <thead><tr><th>媒体</th><th class="num">この週</th><th class="num">前の週</th></tr></thead>
+        <tbody id="wk-media"><tr><td colspan="3" class="empty">読み込み中…</td></tr></tbody>
+      </table>
+      <strong style="font-size:14px">そのほかの数字</strong>
+      <table class="grid wk-table" style="margin:6px 0">
+        <thead><tr><th>項目</th><th class="num">この週</th><th class="num">前の週</th></tr></thead>
+        <tbody id="wk-other"><tr><td colspan="3" class="empty">読み込み中…</td></tr></tbody>
+      </table>
+      <p class="hint" id="wk-note" style="margin-top:8px"></p>
+    </section>
+
     <section class="panel" id="sec-presets" data-level="advanced" data-group="setting">
       <h2>かんたんスタート：業種別テンプレート</h2>
       <p class="hint">「適用」を押すだけで、あいさつ文・キーワード自動応答・友だち追加後の自動メッセージ（ステップ配信）のひな型がまとめて作られます。ゼロから考えなくてOK。文面はあとから自由に編集できます。</p>

@@ -8,6 +8,7 @@
     "start": "node src/server.js",
     "seed": "node scripts/seed.js",
     "selftest": "node scripts/selftest.js",
+    "test:reports": "node scripts/test-client-reports.js",
     "backup": "node scripts/backup.js"
   },
   "engines": {
