@@ -900,6 +900,29 @@ function migrate(db) {
     id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, card_id TEXT NOT NULL, friend_id TEXT NOT NULL,
     used_at INTEGER NOT NULL, undone_at INTEGER)`);
   db.exec('CREATE INDEX IF NOT EXISTS idx_stamp_reward_uses_rec ON stamp_reward_uses(card_id, friend_id)');
+
+  // 回数券・コース（2026-12-12 tickets.js）。残り回数は ticket_uses を数えて出す（表を書き換えない）
+  db.exec(`CREATE TABLE IF NOT EXISTS ticket_plans (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'ticket',   -- ticket=○回券 / course=月○回まで
+    name TEXT NOT NULL,
+    total_count INTEGER,                   -- 回数券の回数
+    per_month INTEGER,                     -- コースの月の上限
+    valid_days INTEGER,                    -- 発行日から何日使えるか（NULL=期限なし）
+    price INTEGER, unit_price INTEGER,     -- 券の料金・通常1回の料金（お得の表示用・任意）
+    note TEXT, notify_use INTEGER NOT NULL DEFAULT 0, -- 1=使うたびにLINEで残りを知らせる（通数を使う）
+    active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER)`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ticket_plans_tenant ON ticket_plans(tenant_id)');
+  db.exec(`CREATE TABLE IF NOT EXISTS ticket_holdings (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, plan_id TEXT NOT NULL, friend_id TEXT NOT NULL,
+    kind TEXT NOT NULL, name TEXT NOT NULL,          -- 発行した時点の中身を写す（種類を後で直しても手元の券は変わらない）
+    total_count INTEGER, per_month INTEGER,
+    issued_at INTEGER NOT NULL, expires_at INTEGER, canceled_at INTEGER, note TEXT)`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ticket_holdings_friend ON ticket_holdings(tenant_id, friend_id)');
+  db.exec(`CREATE TABLE IF NOT EXISTS ticket_uses (
+    id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, holding_id TEXT NOT NULL, friend_id TEXT NOT NULL,
+    used_at INTEGER NOT NULL, month_key TEXT NOT NULL, used_by TEXT, undone_at INTEGER)`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_ticket_uses_holding ON ticket_uses(holding_id, month_key)');
   addCol('tenants', 'owner_claim_code', 'owner_claim_code TEXT'); // この合言葉を自店LINEへ送った人を通知先（オーナー）に登録 // 誕生日の何日前に送るか（0=当日） // 友だち追加日から何日有効か（expires_at が無いときに使う） // フォーム送信後にLINEへ送る受付確認文（任意）
 
   // タグセグメント（タグのAND/OR組合せを保存→一斉配信の対象に使う）

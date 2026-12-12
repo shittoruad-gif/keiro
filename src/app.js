@@ -35,6 +35,7 @@ const clientreports = require('./clientreports');
 const coupons = require('./coupons');
 const birthday = require('./birthday');
 const stampcard = require('./stampcard');
+const tickets = require('./tickets');
 const inbox = require('./inbox');
 const reminders = require('./reminders');
 const vacancy = require('./vacancy');
@@ -550,6 +551,137 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     if (r.error) logger.warn('visit reward undo failed', { tenant_id: tenant.id, err: r.error });
     else logger.info('visit reward use undone', { tenant_id: tenant.id, friend_id: friend.id });
     res.redirect(302, `/p/${encodeURIComponent(req.params.token)}/card?u=${encodeURIComponent(u)}`);
+  });
+
+  // =====================================================================
+  // 回数券・コース：/p/:token/tickets?u=友だち別トークン（2026-12-12）
+  //   お客様のLINEで開く画面。受付で見せてもらい、店員が「1回使う」を押す（5分以内なら取り消せる）。
+  //   時計が動き続ける＝今開いている画面（スクリーンショットの使い回しを見分ける）。
+  // =====================================================================
+  async function notifyTicketUse(tenantId, friend, holdingId, state) {
+    try {
+      const h = tickets.getHolding(db, tenantId, holdingId);
+      const plan = h && tickets.getPlan(db, tenantId, h.plan_id);
+      if (!plan || !plan.notify_use) return;
+      const t = db.prepare('SELECT * FROM tenants WHERE id=?').get(tenantId);
+      const token = t && tenantmod.resolveSettings(t).line.channelAccessToken;
+      if (!token) return;
+      const text = templating.renderMessage(tickets.usedText(state), { tenantId, lineUserId: friend.line_user_id, displayName: friend.display_name, db });
+      await require('./line').pushMessage(token, friend.line_user_id, text);
+    } catch (e) { logger.error('ticket use notify error', { err: String((e && e.message) || e) }); }
+  }
+
+  app.get('/p/:token/tickets', limiter, (req, res) => {
+    const ctx = couponPageContext(req);
+    if (!ctx) return res.status(404).send('not found');
+    const { tenant, friend, u } = ctx;
+    const token = req.params.token;
+    const now = Date.now();
+    const list = friend ? tickets.friendHoldings(db, tenant.id, friend.id, now) : [];
+    const flash = String(req.query.m || '');
+    const flashText = { used: '1回使用しました', undone: '取り消しました', stale: '画面が古くなっていたため、使用していません。もう一度押してください', err: '使用できませんでした' }[flash] || '';
+    const hiddenBase = `<input type="hidden" name="u" value="${escapeHtml(u || '')}">`;
+    const cards = list.map((s) => {
+      const hidden = `${hiddenBase}<input type="hidden" name="holding_id" value="${escapeHtml(s.id)}"><input type="hidden" name="expect" value="${s.used}">`;
+      const isCourse = s.kind === 'course';
+      const max = isCourse ? s.per_month : s.total;
+      const dots = max <= 30 ? Array.from({ length: max }, (_, i) => `<i class="${i < max - s.remaining ? 'u' : ''}"></i>`).join('') : '';
+      const head = isCourse ? `今月の残り` : `残り`;
+      const sub = isCourse ? `月${s.per_month}回まで・${escapeHtml(tickets.fmtDay(s.resets_at))}に${s.per_month}回へ戻ります` : `${s.total}回分のうち ${s.used}回使用`;
+      const exp = s.expires_at ? `<p class="exp">有効期限　${escapeHtml(tickets.fmtDay(s.expires_at))}まで</p>` : '<p class="exp">有効期限なし</p>';
+      const ask = escapeHtml(JSON.stringify(`「${s.name}」を1回使いますか？\n店員の方が押してください。`));
+      const useBtn = s.usable
+        ? `<form method="post" action="/p/${escapeHtml(token)}/tickets/use" onsubmit="if(!confirm(${ask}))return false;this.querySelector('button').disabled=true;return true">${hidden}<button class="use" type="submit">店員が押す：1回使う</button></form>`
+        : `<div class="ng">${escapeHtml(s.reason || '使えません')}</div>`;
+      const undo = s.can_undo
+        ? `<form method="post" action="/p/${escapeHtml(token)}/tickets/undo" onsubmit="return confirm('直前の1回を取り消して、回数を戻しますか？')">${hidden}<button class="undo" type="submit">押し間違えたときは取り消す（5分以内・${escapeHtml(fmtDateTime(s.last_use.used_at))} に使用）</button></form>`
+        : '';
+      return `<div class="tk ${s.usable ? '' : 'off'}">
+        <div class="kind">${isCourse ? 'コース' : '回数券'}</div>
+        <h2>${escapeHtml(s.name)}</h2>
+        <div class="big"><span>${head}</span><b>${s.remaining}</b><span>回</span></div>
+        ${dots ? `<div class="dots">${dots}</div>` : ''}
+        <p class="sub">${sub}</p>
+        ${exp}
+        ${useBtn}${undo}
+      </div>`;
+    }).join('');
+    const who = friend ? `${escapeHtml(friend.display_name || 'お客様')}様` : '';
+    const body = !friend
+      ? '<div class="empty">公式LINEのメニュー、またはお店から届いたメッセージのリンクから開くと、お持ちの回数券が表示されます。</div>'
+      : (cards || '<div class="empty">お持ちの回数券・コースはまだありません。<br>ご購入後、お店で発行するとここに表示されます。</div>');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(`<!DOCTYPE html><html lang="ja"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>回数券 | ${escapeHtml(tenant.name || '')}</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Hiragino Sans','Helvetica Neue',Arial,sans-serif;background:#f3f1ec;color:#22201c;padding:18px 14px 40px;min-height:100vh}
+h1{text-align:center;font-size:18px;letter-spacing:.08em;padding:4px 0 2px}
+.who{text-align:center;font-size:14px;color:#6b655b;margin-bottom:10px}
+.live{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:center;gap:10px;background:#22201c;color:#fff;border-radius:12px;padding:9px 12px;margin-bottom:14px;overflow:hidden}
+.live .pulse{width:10px;height:10px;border-radius:50%;background:#3ccf73;animation:p 1s infinite}
+@keyframes p{50%{opacity:.25;transform:scale(.7)}}
+.live .clock{font-variant-numeric:tabular-nums;font-size:20px;font-weight:bold;letter-spacing:.04em}
+.live small{font-size:11px;color:#cfc9bd}
+.live:after{content:'';position:absolute;top:0;bottom:0;width:60px;left:-60px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.18),transparent);animation:s 2.4s linear infinite}
+@keyframes s{to{left:110%}}
+.flash{background:#e3f4e8;color:#1d6b3a;font-weight:bold;text-align:center;border-radius:10px;padding:10px;margin-bottom:12px}
+.flash.w{background:#fbe9e7;color:#8a2a2a}
+.tk{background:#fff;border-radius:16px;padding:16px 16px 14px;margin-bottom:14px;box-shadow:0 2px 10px rgba(0,0,0,.06);border-top:6px solid #1f7a5a}
+.tk.off{border-top-color:#a9a397;opacity:.75}
+.kind{display:inline-block;font-size:11px;font-weight:bold;color:#1f7a5a;border:1px solid #1f7a5a;border-radius:20px;padding:1px 9px;margin-bottom:6px}
+.tk.off .kind{color:#7d776c;border-color:#a9a397}
+.tk h2{font-size:17px;line-height:1.4}
+.big{display:flex;align-items:baseline;justify-content:center;gap:6px;margin:10px 0 4px}
+.big b{font-size:52px;line-height:1;color:#1f7a5a;font-variant-numeric:tabular-nums}
+.tk.off .big b{color:#7d776c}
+.big span{font-size:14px;color:#6b655b}
+.dots{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;margin:6px 0 8px}
+.dots i{width:16px;height:16px;border-radius:50%;background:#1f7a5a}
+.dots i.u{background:#e2ded6}
+.sub{text-align:center;font-size:13px;color:#6b655b}
+.exp{text-align:center;font-size:12px;color:#8a6f45;margin:4px 0 12px}
+.use{width:100%;background:#1f7a5a;color:#fff;border:none;padding:14px;border-radius:12px;font-weight:bold;font-size:16px;cursor:pointer}
+.use:disabled{opacity:.5}
+.undo{width:100%;background:none;border:1px solid #a9a397;color:#4d473d;padding:9px;border-radius:10px;font-size:12px;cursor:pointer;margin-top:8px}
+.ng{text-align:center;background:#efece6;color:#6b655b;border-radius:10px;padding:11px;font-weight:bold;font-size:14px}
+.empty{text-align:center;color:#6b655b;font-size:14px;line-height:1.8;background:#fff;border-radius:14px;padding:26px 14px}
+.foot{text-align:center;color:#8f887b;font-size:11px;line-height:1.8;margin-top:16px}
+</style></head><body>
+<h1>${escapeHtml(tenant.name || '')}</h1>
+${who ? `<p class="who">${who}の回数券</p>` : ''}
+<div class="live"><span class="pulse"></span><span class="clock" id="clk">--:--:--</span><small>時計が動いている<br>画面だけ有効</small></div>
+${flashText ? `<div class="flash ${flash === 'used' || flash === 'undone' ? '' : 'w'}">${escapeHtml(flashText)}</div>` : ''}
+${body}
+<p class="foot">お支払いはお店でお願いします（この画面では代金のやりとりはありません）。<br>スクリーンショットでは使えません。</p>
+<script>(function(){var e=document.getElementById('clk');function t(){var d=new Date();e.textContent=d.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Tokyo'});}t();setInterval(t,1000);})();</script>
+</body></html>`);
+  });
+
+  app.post('/p/:token/tickets/use', limiter, express.urlencoded({ extended: false, limit: '8kb' }), async (req, res) => {
+    const ctx = couponPageContext(req);
+    if (!ctx) return res.status(404).send('not found');
+    const { tenant, friend, u } = ctx;
+    if (!friend) return res.status(400).send('お客様のLINEから開いた画面でのみ使えます');
+    const hid = String((req.body && req.body.holding_id) || '');
+    const r = tickets.useOnce(db, tenant.id, hid, { friendId: friend.id, expect: req.body && req.body.expect, by: 'screen' });
+    let m = 'used';
+    if (r.error) { m = r.stale ? 'stale' : 'err'; logger.warn('ticket use failed', { tenant_id: tenant.id, err: r.error }); }
+    else { logger.info('ticket used', { tenant_id: tenant.id, friend_id: friend.id, holding_id: hid }); notifyTicketUse(tenant.id, friend, hid, r.state); }
+    res.redirect(302, `/p/${encodeURIComponent(req.params.token)}/tickets?u=${encodeURIComponent(u)}&m=${m}`);
+  });
+
+  app.post('/p/:token/tickets/undo', limiter, express.urlencoded({ extended: false, limit: '8kb' }), (req, res) => {
+    const ctx = couponPageContext(req);
+    if (!ctx) return res.status(404).send('not found');
+    const { tenant, friend, u } = ctx;
+    if (!friend) return res.status(400).send('お客様のLINEから開いた画面でのみ取り消せます');
+    const r = tickets.undoLast(db, tenant.id, String((req.body && req.body.holding_id) || ''), { friendId: friend.id });
+    if (r.error) logger.warn('ticket undo failed', { tenant_id: tenant.id, err: r.error });
+    else logger.info('ticket use undone', { tenant_id: tenant.id, friend_id: friend.id });
+    res.redirect(302, `/p/${encodeURIComponent(req.params.token)}/tickets?u=${encodeURIComponent(u)}&m=${r.error ? 'err' : 'undone'}`);
   });
 
   // =====================================================================
@@ -1610,6 +1742,16 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
           if (tenant.owner_line_user_id && lineUserId === tenant.owner_line_user_id
               && /^(終売|販売終了|休止|再開|販売再開|販売中の一覧|終売の一覧|止めている一覧|新作)/.test(String(ev.message.text).trim())) {
             pendingOwner.push({ replyToken: ev.replyToken, text: ev.message.text });
+            continue;
+          }
+          // 回数券: お客様が「回数券」と送ったら、残りと本人用リンクを返す（reply＝通数を使わない）2026-12-12
+          //   券の種類を1つも作っていないお店では反応しない（今までの自動応答のまま）
+          if (lineUserId && tickets.isTicketKeyword(ev.message.text)
+              && db.prepare('SELECT 1 FROM ticket_plans WHERE tenant_id=? LIMIT 1').get(tenant.id)) {
+            const frt = db.prepare('SELECT id, display_name FROM friends WHERE tenant_id=? AND line_user_id=?').get(tenant.id, lineUserId);
+            const list = frt ? tickets.friendHoldings(db, tenant.id, frt.id) : [];
+            const ttext = templating.renderMessage(tickets.summaryText(list), { tenantId: tenant.id, lineUserId, displayName: (frt && frt.display_name) || 'お客様', db });
+            pendingRich.push({ replyToken: ev.replyToken, messages: [{ type: 'text', text: ttext }] });
             continue;
           }
           // キーワードで起動する会話ボット（ボタン/カルーセル）を優先。無ければ通常の自動応答。
@@ -3134,6 +3276,59 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
   api.get('/stamp-cards/:id/records', (req, res) => res.json(stampcard.listRecords(db, req.tenant.id, req.params.id)));
   api.post('/stamp-cards/:id/stamp/:friendId', async (req, res) => {
     const r = await stampcard.addStamp(db, req.tenant, { cardId: req.params.id, friendId: req.params.friendId });
+    if (r.error) return res.status(400).json(r);
+    res.json(r);
+  });
+
+  // ---- 回数券・コース（テナント）2026-12-12 ----
+  api.get('/ticket-plans', (req, res) => res.json(tickets.listPlans(db, req.tenant.id)));
+  api.post('/ticket-plans', (req, res) => {
+    const r = tickets.createPlan(db, req.tenant.id, req.body || {});
+    if (r.error) return res.status(400).json(r);
+    res.status(201).json(r);
+  });
+  api.put('/ticket-plans/:id', (req, res) => {
+    const r = tickets.updatePlan(db, req.tenant.id, req.params.id, req.body || {});
+    if (!r) return res.status(404).json({ error: 'not found' });
+    if (r.error) return res.status(400).json(r);
+    res.json(r);
+  });
+  api.delete('/ticket-plans/:id', (req, res) => res.json(tickets.deletePlan(db, req.tenant.id, req.params.id)));
+  api.get('/ticket-holdings', (req, res) => res.json(tickets.listHoldings(db, req.tenant.id, { planId: req.query.plan_id ? String(req.query.plan_id) : null })));
+  api.get('/ticket-uses', (req, res) => res.json(tickets.listUses(db, req.tenant.id)));
+  api.get('/friends/:id/tickets', (req, res) => res.json(tickets.friendHoldings(db, req.tenant.id, req.params.id, Date.now(), { includeCanceled: false })));
+  // 発行（お店がレジで代金を受け取ったあと）。send=false ならLINEで知らせない
+  api.post('/ticket-plans/:id/issue/:friendId', async (req, res) => {
+    const r = tickets.issue(db, req.tenant.id, { planId: req.params.id, friendId: req.params.friendId, note: req.body && req.body.note });
+    if (r.error) return res.status(400).json(r);
+    logger.info('ticket issued', { tenant_id: req.tenant.id, plan_id: req.params.id, friend_id: req.params.friendId });
+    let sent = false; let sendError = null;
+    if (!(req.body && req.body.send === false)) {
+      const token = tenantmod.resolveSettings(req.tenant).line.channelAccessToken;
+      if (!token) sendError = 'LINEのアクセストークンが未設定のため、お知らせは送っていません';
+      else {
+        const text = templating.renderMessage(tickets.issuedText(r.plan, r.holding), { tenantId: req.tenant.id, lineUserId: r.friend.line_user_id, displayName: r.friend.display_name, db });
+        const pr = await require('./line').pushMessage(token, r.friend.line_user_id, text);
+        sent = !!(pr && pr.ok); if (!sent) sendError = (pr && (pr.reason || pr.error)) || 'LINEへの送信に失敗しました';
+      }
+    }
+    res.status(201).json({ ok: true, holding: tickets.holdingState(db, r.holding), sent, send_error: sendError });
+  });
+  // 代理消化（お客様がスマホを持っていないときなど）・取り消し・発行の取り消し
+  api.post('/ticket-holdings/:id/use', (req, res) => {
+    const r = tickets.useOnce(db, req.tenant.id, req.params.id, { by: 'dashboard' });
+    if (r.error) return res.status(400).json(r);
+    const f = db.prepare('SELECT id, line_user_id, display_name FROM friends WHERE id=?').get(r.holding.friend_id);
+    if (f) notifyTicketUse(req.tenant.id, f, req.params.id, r.state);
+    res.json(r.state);
+  });
+  api.post('/ticket-holdings/:id/undo', (req, res) => {
+    const r = tickets.undoLast(db, req.tenant.id, req.params.id, { anyTime: true });
+    if (r.error) return res.status(400).json(r);
+    res.json(r.state);
+  });
+  api.post('/ticket-holdings/:id/cancel', (req, res) => {
+    const r = tickets.cancelHolding(db, req.tenant.id, req.params.id);
     if (r.error) return res.status(400).json(r);
     res.json(r);
   });

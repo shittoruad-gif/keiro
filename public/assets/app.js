@@ -554,6 +554,8 @@ async function loadFriends() {
     msgBtn.addEventListener('click', () => openChatModal(f));
     const stampBtn = el('button', { class: 'ghost', type: 'button', text: 'スタンプ', style: 'font-size:12px;margin-left:4px' });
     stampBtn.addEventListener('click', () => openStampModal(f));
+    const tkBtn = el('button', { class: 'ghost', type: 'button', text: '回数券', style: 'font-size:12px;margin-left:4px' });
+    tkBtn.addEventListener('click', () => openTicketModal(f));
     const tagBtn = el('button', { class: 'ghost', type: 'button', text: 'タグ', style: 'font-size:12px;margin-left:4px' });
     tagBtn.addEventListener('click', () => {
       const val = prompt('タグをカンマ区切りで入力（例: 新規,来院済）。空欄ですべて削除:', f.tags || '');
@@ -571,7 +573,7 @@ async function loadFriends() {
     const remBtn = el('button', { class: 'ghost', type: 'button', text: 'リマインダ', style: 'font-size:12px;margin-left:4px' });
     if (!hasFeature('reminders')) { remBtn.disabled = true; remBtn.setAttribute('title', 'プロプラン限定'); }
     remBtn.addEventListener('click', () => openRemModal(f));
-    actTd.appendChild(msgBtn); actTd.appendChild(stampBtn); actTd.appendChild(tagBtn); actTd.appendChild(memoBtn); actTd.appendChild(remBtn);
+    actTd.appendChild(msgBtn); actTd.appendChild(stampBtn); actTd.appendChild(tkBtn); actTd.appendChild(tagBtn); actTd.appendChild(memoBtn); actTd.appendChild(remBtn);
     tr.appendChild(actTd);
     body.appendChild(tr);
   }
@@ -1943,6 +1945,148 @@ document.getElementById('scd-form').addEventListener('submit', async (e) => {
       }) });
     msg.className = 'msg ok'; msg.textContent = '作成しました';
     f.reset(); loadStampCards();
+  } catch (e2) { msg.className = 'msg err'; msg.textContent = '失敗: ' + e2.message; }
+});
+
+// =====================================================================
+// 回数券・コース（2026-12-12）
+// =====================================================================
+let ticketPlans = [];
+const tkFmtDay = (ms) => { if (!ms) return '期限なし'; const d = new Date(ms + 9 * 3600 * 1000); return `${d.getUTCFullYear()}/${d.getUTCMonth() + 1}/${d.getUTCDate()}まで`; };
+const tkWhat = (p) => p.kind === 'course' ? `月${p.per_month}回まで` : `${p.total_count}回分`;
+const tkRest = (h) => h.kind === 'course' ? `今月 ${h.remaining}/${h.per_month}` : `${h.remaining}/${h.total}`;
+const tkStatus = (h) => h.usable ? '使える' : (h.reason || '使えない');
+const JSONH = { 'Content-Type': 'application/json' };
+
+async function loadTickets() {
+  ticketPlans = await api('/ticket-plans');
+  const body = document.getElementById('tkp-body');
+  body.textContent = '';
+  if (!ticketPlans.length) body.innerHTML = '<tr><td colspan="6" class="empty">まだありません</td></tr>';
+  for (const p of ticketPlans) {
+    const tr = body.insertRow();
+    tr.insertCell().textContent = p.name;
+    let what = (p.kind === 'course' ? 'コース・' : '回数券・') + tkWhat(p);
+    if (p.price != null) what += ` / ${Number(p.price).toLocaleString()}円`;
+    if (p.kind === 'ticket' && p.price != null && p.unit_price) {
+      const per = Math.round(p.price / p.total_count); const off = Math.round((1 - per / p.unit_price) * 100);
+      if (off > 0) what += `（1回${per.toLocaleString()}円・${off}%お得）`;
+    }
+    tr.insertCell().textContent = what;
+    tr.insertCell().textContent = p.valid_days ? `発行から${p.valid_days}日` : 'なし';
+    const n = tr.insertCell(); n.className = 'num'; n.textContent = p.issued || 0;
+    tr.insertCell().appendChild(el('span', { class: 'status' }, [el('span', { class: 'dot ' + (p.active ? 'active' : 'none') }), el('span', { text: p.active ? '発行できる' : '停止' })]));
+    const td = tr.insertCell();
+    const tog = el('button', { class: 'ghost', type: 'button', text: p.active ? '停止' : '再開', style: 'font-size:12px' });
+    tog.addEventListener('click', async () => { await api('/ticket-plans/' + p.id, { method: 'PUT', headers: JSONH, body: JSON.stringify({ active: !p.active }) }); loadTickets(); });
+    const del = el('button', { class: 'del', type: 'button', text: '削除', style: 'font-size:12px;margin-left:4px' });
+    del.addEventListener('click', async () => {
+      if (!confirm(`「${p.name}」を削除しますか？\n（発行済みの券がある場合は、削除せず停止にします）`)) return;
+      const r = await api('/ticket-plans/' + p.id, { method: 'DELETE' }); if (r && r.error) alert(r.error); loadTickets();
+    });
+    td.appendChild(tog); td.appendChild(del);
+  }
+  const hs = await api('/ticket-holdings');
+  const hb = document.getElementById('tkh-body');
+  hb.textContent = '';
+  if (!hs.length) { hb.innerHTML = '<tr><td colspan="6" class="empty">まだありません</td></tr>'; return; }
+  for (const h of hs) {
+    const tr = hb.insertRow();
+    tr.insertCell().textContent = h.display_name || '（名前なし）';
+    tr.insertCell().textContent = h.name;
+    const r = tr.insertCell(); r.className = 'num'; r.textContent = tkRest(h);
+    tr.insertCell().textContent = tkFmtDay(h.expires_at);
+    tr.insertCell().textContent = h.canceled ? '発行取り消し' : tkStatus(h);
+    tr.insertCell().appendChild(tkHoldingButtons(h, loadTickets));
+  }
+}
+
+/** 券1枚の操作ボタン（代理で使う・直前の1回を取り消す・発行を取り消す） */
+function tkHoldingButtons(h, after) {
+  const box = el('span');
+  if (h.canceled) return box;
+  const use = el('button', { class: 'ghost', type: 'button', text: '1回使う', style: 'font-size:12px' });
+  use.disabled = !h.usable;
+  use.addEventListener('click', async () => {
+    if (!confirm(`「${h.name}」を1回使いますか？（お客様の画面で押せないときの代わり）`)) return;
+    try { await api('/ticket-holdings/' + h.id + '/use', { method: 'POST' }); after(); } catch (e) { alert('エラー: ' + e.message); }
+  });
+  box.appendChild(use);
+  if (h.used > 0) {
+    const undo = el('button', { class: 'ghost', type: 'button', text: '直前の1回を戻す', style: 'font-size:12px;margin-left:4px' });
+    undo.addEventListener('click', async () => {
+      if (!confirm('直前の1回を取り消して、回数を戻しますか？')) return;
+      try { await api('/ticket-holdings/' + h.id + '/undo', { method: 'POST' }); after(); } catch (e) { alert('エラー: ' + e.message); }
+    });
+    box.appendChild(undo);
+  } else {
+    const cancel = el('button', { class: 'del', type: 'button', text: '発行を取り消す', style: 'font-size:12px;margin-left:4px' });
+    cancel.addEventListener('click', async () => {
+      if (!confirm(`間違えて発行した「${h.name}」を取り消しますか？`)) return;
+      try { await api('/ticket-holdings/' + h.id + '/cancel', { method: 'POST' }); after(); } catch (e) { alert('エラー: ' + e.message); }
+    });
+    box.appendChild(cancel);
+  }
+  return box;
+}
+
+async function openTicketModal(f) {
+  document.getElementById('ticket-modal-title').textContent = `${f.display_name || '友だち'} の回数券`;
+  const info = document.getElementById('ticket-modal-info');
+  info.textContent = '';
+  const refresh = async () => {
+    const have = document.getElementById('ticket-modal-have');
+    have.textContent = '';
+    const hs = await api('/friends/' + f.id + '/tickets');
+    if (!hs.length) have.appendChild(el('p', { text: 'まだありません', style: 'font-size:13px;color:#888' }));
+    for (const h of hs) {
+      const row = el('div', { style: 'border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:6px;font-size:13px' });
+      row.appendChild(el('div', { text: `${h.name}　残り ${tkRest(h)}　${tkFmtDay(h.expires_at)}　（${tkStatus(h)}）` }));
+      const btns = tkHoldingButtons(h, () => { refresh(); loadTickets(); }); btns.style.display = 'block'; btns.style.marginTop = '6px';
+      row.appendChild(btns);
+      have.appendChild(row);
+    }
+  };
+  const plansBox = document.getElementById('ticket-modal-plans');
+  plansBox.textContent = '';
+  const active = ticketPlans.filter((p) => p.active);
+  if (!active.length) plansBox.appendChild(el('p', { text: '発行できる券がありません。「回数券・コース」の欄で先に券を作ってください。', style: 'font-size:13px' }));
+  for (const p of active) {
+    const btn = el('button', { type: 'button', text: `${p.name}（${tkWhat(p)}${p.valid_days ? `・${p.valid_days}日` : ''}）を発行`, style: 'width:100%;text-align:left' });
+    btn.addEventListener('click', async () => {
+      if (!confirm(`${f.display_name || 'この方'} に「${p.name}」を発行しますか？\n代金はお店で受け取ってから押してください。お客様のLINEに券のお知らせが届きます。`)) return;
+      btn.disabled = true;
+      try {
+        const r = await api('/ticket-plans/' + p.id + '/issue/' + f.id, { method: 'POST', headers: JSONH, body: '{}' });
+        info.textContent = r.sent ? `発行して、LINEでお知らせしました。` : `発行しました（LINEのお知らせは送れていません：${r.send_error || ''}）`;
+        refresh(); loadTickets();
+      } catch (e) { info.textContent = 'エラー: ' + e.message; }
+      btn.disabled = false;
+    });
+    plansBox.appendChild(btn);
+  }
+  document.getElementById('ticket-modal').style.display = 'flex';
+  refresh();
+}
+document.getElementById('ticket-modal-close').addEventListener('click', () => { document.getElementById('ticket-modal').style.display = 'none'; });
+
+document.querySelector('#tkp-form [name=kind]').addEventListener('change', (e) => {
+  const k = e.target.value;
+  document.querySelectorAll('#tkp-form [data-tk]').forEach((x) => { x.style.display = x.dataset.tk === k ? '' : 'none'; });
+});
+document.getElementById('tkp-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target, msg = document.getElementById('tkp-msg');
+  msg.className = 'msg'; msg.textContent = '作成中…';
+  try {
+    await api('/ticket-plans', { method: 'POST', headers: JSONH, body: JSON.stringify({
+      kind: f.kind.value, name: f.name.value.trim(),
+      total_count: f.total_count.value, per_month: f.per_month.value,
+      valid_days: f.valid_days.value, price: f.price.value, unit_price: f.unit_price.value,
+      notify_use: f.notify_use.checked,
+    }) });
+    msg.className = 'msg ok'; msg.textContent = '作りました';
+    f.reset(); f.kind.dispatchEvent(new Event('change')); loadTickets();
   } catch (e2) { msg.className = 'msg err'; msg.textContent = '失敗: ' + e2.message; }
 });
 
@@ -3414,7 +3558,7 @@ function endTour(markDone) {
   try { await loadMe(); } catch { return; }
   initAiSetup(); initRmAi(); loadAiSetup();
   applyPlanLocks();
-  await Promise.all([loadBilling(), loadSettings(), loadRmTemplates(), loadPresets(), loadAnalytics(), loadCoupons(), loadBirthdayCampaigns(), loadStampCards(), loadBotFlows(), loadWizardStatus(), loadInbox(), loadReminders(), loadForms(), loadTrackedUrls(), loadTemplates(), loadRoi(), loadSupport(), loadSegments(), loadVacancy(), refresh()]);
+  await Promise.all([loadBilling(), loadSettings(), loadRmTemplates(), loadPresets(), loadAnalytics(), loadCoupons(), loadBirthdayCampaigns(), loadStampCards(), loadTickets(), loadBotFlows(), loadWizardStatus(), loadInbox(), loadReminders(), loadForms(), loadTrackedUrls(), loadTemplates(), loadRoi(), loadSupport(), loadSegments(), loadVacancy(), refresh()]);
   initSupport();
   initCancelRequest();
   initPreview();
@@ -3493,7 +3637,7 @@ const NAV_TITLES = {
   talk: 'お客様対応｜届いたメッセージへの返信と友だち情報',
   send: 'メッセージを送る｜一斉配信・自動で届くメッセージ',
   auto: '自動で返す｜キーワード返信・メニュー・振り分け',
-  promo: '集客・販促｜QRコード・クーポン・アンケート',
+  promo: '集客・販促｜QRコード・クーポン・回数券・アンケート',
   setting: '設定｜LINE連携・アカウント・表示確認',
   help: '困ったとき｜質問する（24時間AIがお答えします）',
 };
