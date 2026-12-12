@@ -695,6 +695,46 @@
       </table>
     </section>
 
+    <!-- 回数券・コース（2026-12-12） -->
+    <section class="panel" id="sec-tickets" data-group="promo">
+      <h2>回数券・コース</h2>
+      <p class="hint"><b>回数券・コースとは？</b> 紙の回数券のLINE版です。代金はいつもどおりお店のレジで受け取り、「友だち管理」の各行の「回数券」ボタンから発行します。お客様のLINEに券が届き、来店のときにその画面を見せてもらって、店員が「1回使う」を押します（押し間違いは5分以内なら取り消せます）。<br>お客様がLINEで「回数券」と送ると、残りの回数とご本人用の画面のリンクが自動で返ります（返信なので通数は使いません）。リッチメニューに「回数券」と送るボタンを置くと便利です。ほかの配信文にも <code>{tickets}</code> と書くと、ご本人用のリンクになります。<br>有効期限は発行日から180日（6か月）以内にしておくと、法律上の手続き（前払式支払手段）の対象になりません。それより長くする場合は、事前にご相談ください。</p>
+      <form id="tkp-form" class="form">
+        <div class="field"><label>種類 *</label><select name="kind"><option value="ticket">回数券（○回分）</option><option value="course">コース（月○回まで）</option></select></div>
+        <div class="field full"><label>券の名前 *</label><input name="name" required maxlength="60" placeholder="例) 整体 5回券"></div>
+        <div class="field" data-tk="ticket"><label>何回分</label><input name="total_count" type="number" min="1" max="200" value="5"></div>
+        <div class="field" data-tk="course" style="display:none"><label>月に何回まで</label><input name="per_month" type="number" min="1" max="31" value="2"></div>
+        <div class="field"><label>有効期限（発行日から何日・180日以内がおすすめ）</label><input name="valid_days" type="number" min="1" max="3650" value="180" placeholder="空欄＝期限なし"></div>
+        <div class="field"><label>券の料金（円・任意）</label><input name="price" type="number" min="0" placeholder="例) 25000"></div>
+        <div class="field" data-tk="ticket"><label>通常1回の料金（円・任意）</label><input name="unit_price" type="number" min="0" placeholder="例) 6000（お得な割合を出します）"></div>
+        <div class="field full"><label style="display:flex;align-items:center;gap:6px;font-weight:normal"><input type="checkbox" name="notify_use" style="width:auto;margin:0">使うたびに、残りの回数をLINEで知らせる（1回につき1通、LINEの通数を使います）</label></div>
+        <div class="field actions"><button type="submit">券を作る</button></div>
+      </form>
+      <p class="msg" id="tkp-msg"></p>
+      <table class="grid" style="margin-top:8px">
+        <thead><tr><th>券の名前</th><th>中身</th><th>期限</th><th class="num">発行数</th><th>状態</th><th></th></tr></thead>
+        <tbody id="tkp-body"><tr><td colspan="6" class="empty">読み込み中…</td></tr></tbody>
+      </table>
+      <h3 style="margin:18px 0 6px;font-size:15px">発行した券</h3>
+      <table class="grid">
+        <thead><tr><th>お客様</th><th>券</th><th class="num">残り</th><th>期限</th><th>状態</th><th></th></tr></thead>
+        <tbody id="tkh-body"><tr><td colspan="6" class="empty">読み込み中…</td></tr></tbody>
+      </table>
+    </section>
+
+    <!-- 回数券モーダル（友だちごと） -->
+    <div id="ticket-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;align-items:center;justify-content:center">
+      <div style="background:#fff;border-radius:12px;padding:24px;width:min(480px,92vw);max-height:90vh;overflow-y:auto">
+        <h3 id="ticket-modal-title" style="margin:0 0 8px">回数券</h3>
+        <p id="ticket-modal-info" style="font-size:13px;color:#666;margin:0 0 12px"></p>
+        <div style="font-weight:bold;font-size:13px;margin:0 0 6px">お持ちの券</div>
+        <div id="ticket-modal-have" style="margin-bottom:14px"></div>
+        <div style="font-weight:bold;font-size:13px;margin:0 0 6px">新しく発行する（代金を受け取ったあとに押してください）</div>
+        <div id="ticket-modal-plans" style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px"></div>
+        <button type="button" class="ghost" id="ticket-modal-close" style="width:100%">閉じる</button>
+      </div>
+    </div>
+
     <!-- スタンプ付与モーダル -->
     <div id="stamp-modal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:1000;align-items:center;justify-content:center">
       <div style="background:#fff;border-radius:12px;padding:24px;width:min(440px,92vw);max-height:90vh;overflow-y:auto">
