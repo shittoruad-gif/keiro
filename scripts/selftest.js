@@ -2254,6 +2254,18 @@ await check('1回の予約で複数の種類（ケーキごとに台数を選ぶ
   assert.strictEqual(rsv.summarize(data2.rows).table['12月24日（木）|10:00〜12:00']['バスクチーズ 5号 3,600円'], 1, '集計にも残る');
   const ed2 = rsv.renderEditPage({ tenantName: 'x', form: data2.form, row: data2.rows.find((x) => x.id === a.answer_id), actionBase: '' });
   assert.ok(ed2.includes('バスクチーズ 5号 3,600円（受付終了）'), 'お店の変更画面では残して「受付終了」と出る');
+
+  // 満席：12月24日の10:00〜12:00だけ選べなくする（2026-12-12 モンテローザ様）
+  const f3fields = forms.getForm(db, TENANT, f.id).fields.map((x) => (x.label === '受け取り時間帯' ? { ...x, full: [{ date: '12月24日（木）', option: '10:00〜12:00' }, { date: 'x', option: '無い選択肢' }] } : x));
+  forms.updateForm(db, TENANT, f.id, { fields: f3fields });
+  const f3 = forms.getForm(db, TENANT, f.id);
+  assert.deepStrictEqual(f3.fields[6].full, [{ date: '12月24日（木）', option: '10:00〜12:00' }], '満席の組が保存される（選択肢にない物は捨てる）');
+  const page3 = forms.renderPublicPage({ ...f3, fields: f3.fields }, '店');
+  assert.ok(page3.includes('data-dateq="q5"') && page3.includes('data-full='), '画面に満席の組と日にちの欄が渡る');
+  const put3 = (b) => forms.submitAnswer(db, { ...f3, fields: f3.fields }, { q0: '佐藤', q1: '070', q2: '1台', q5: '12月24日（木）', q6: '10:00〜12:00', ...b }, null);
+  assert.throws(() => put3({}), /満席/, '満席の日にち×時間帯は受け付けない');
+  assert.ok(put3({ q5: '12月25日（金）' }).answer_id, 'ほかの日の同じ時間帯は受け付ける');
+  assert.ok(put3({ q6: '12:00〜14:00' }).answer_id, '同じ日のほかの時間帯は止めない');
 });
 
 await check('予約の台数・受付開始前・フォーム上の画像（2026-10-11 モンテローザ様のケーキ確定）', () => {

@@ -62,7 +62,12 @@ function normalizeFields(fields) {
       : [];
     const closed = f.closed === true ? { closed: true } : {}; // 受付終了（完売）。前の回答は一覧・集計に残す
     if (type === 'menu') { out.push({ label, type, options: [], required: !!f.required, ...closed, ...normalizeMenu(f) }); continue; }
-    out.push({ label, type, options, required: !!f.required, ...closed });
+    // 満席（日にち×時間帯）：この欄の選択肢のうち、ある日にちだけ選べなくする。[{date:'12月24日（木）', option:'16:00〜18:00'}]（2026-12-12 モンテローザ様）
+    const full = (type === 'radio' || type === 'select') && Array.isArray(f.full)
+      ? f.full.map((x) => ({ date: String((x && x.date) || '').trim().slice(0, 40), option: String((x && x.option) || '').trim() }))
+          .filter((x) => x.date && options.includes(x.option)).slice(0, 100)
+      : [];
+    out.push({ label, type, options, required: !!f.required, ...closed, ...(full.length ? { full } : {}) });
   }
   return out;
 }
@@ -180,6 +185,16 @@ function renderMenuBlock(raw, items) {
 <div class="mhint">ほしいサイズを押してください</div>${cards}${raw.or ? `<div class="mor">ほかのケーキ・飾りのご希望は、下の「${escapeHtml(raw.or)}」にご記入ください。</div>` : ''}</div><div id="after-menu"></div>`;
 }
 
+/** 満席の決まり：欄 i に full があれば、日にちの欄（full の日にちを選択肢に持つ欄、なければ date の欄）の番号と組を返す。 */
+function fullRule(fields, i) {
+  const f = fields[i];
+  if (!f || !Array.isArray(f.full) || !f.full.length) return null;
+  const dates = f.full.map((p) => p.date);
+  let dateIdx = fields.findIndex((x, j) => j !== i && !x.closed && (x.type === 'radio' || x.type === 'select') && (x.options || []).some((o) => dates.includes(o)));
+  if (dateIdx < 0) dateIdx = fields.findIndex((x, j) => j !== i && x.type === 'date');
+  return dateIdx < 0 ? null : { dateIdx, pairs: f.full };
+}
+
 function renderPublicPage(form, tenantName) {
   const raw = form.fields;
   const ex = expandFields(raw);
@@ -213,8 +228,10 @@ function renderPublicPage(form, tenantName) {
     }
     if (f.type === 'radio') {
       const opts = f.options.map((o, j) =>
-        `<label class="radio"><input type="radio" name="q${i}" value="${escapeHtml(o)}"${j === 0 && f.required ? ' required' : ''}> ${escapeHtml(o)}</label>`).join('');
-      return `${label}<div class="radios">${opts}</div>`;
+        `<label class="radio"><input type="radio" name="q${i}" value="${escapeHtml(o)}"${j === 0 && f.required ? ' required' : ''}> ${escapeHtml(o)}<span class="fullmk"></span></label>`).join('');
+      const fu = fullRule(ex, i);
+      const attr = fu ? ` data-full="${escapeHtml(JSON.stringify(fu.pairs))}" data-dateq="q${fu.dateIdx}"` : '';
+      return `${label}<div class="radios"${attr}>${opts}</div>`;
     }
     if (f.type === 'birthday') {
       const year = new Date().getFullYear();
@@ -267,7 +284,7 @@ input[type=text],textarea,select{width:100%;padding:10px;border:1px solid #cfd8e
 .mjs body{padding-bottom:110px}
 .bday{display:flex;gap:8px}
 .bday select{flex:1}
-.radio{font-size:14px}
+.radio{font-size:14px}.radio.isfull{color:#aaa}.fullmk{color:#b03a2e;font-weight:700;margin-left:4px}
 .qrow{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid #e6ebf0}.qrow .qn{flex:1;font-size:14px;line-height:1.5}.qrow select{width:96px;flex:none}
 .multi-hint{font-size:11px;color:#8a949e;margin-top:2px}
 button{display:block;width:100%;margin-top:22px;background:#0f7a6b;color:#fff;border:none;border-radius:10px;padding:13px;font-size:16px;font-weight:700;cursor:pointer}
@@ -296,6 +313,11 @@ var b=e.target.closest('.szb');if(b){setN(z,n+Number(b.dataset.d));return;}if(e.
 z.querySelector('select').addEventListener('change',draw);});
 document.getElementById('mgo').addEventListener('click',function(){var a=document.getElementById('after-menu');if(a)window.scrollTo(0,a.getBoundingClientRect().top+window.pageYOffset-8);});
 window.addEventListener('pageshow',draw);draw();})();</script>` : ''}
+<script>(function(){document.querySelectorAll('[data-full]').forEach(function(box){var P=JSON.parse(box.dataset.full),q=box.dataset.dateq;
+function cur(){var e=document.querySelector('[name="'+q+'"]:checked')||document.querySelector('select[name="'+q+'"]');return e?e.value:'';}
+function draw(){var d=cur();box.querySelectorAll('input').forEach(function(x){var off=P.some(function(p){return p.date===d&&p.option===x.value;});
+x.disabled=off;if(off)x.checked=false;x.parentNode.classList.toggle('isfull',off);x.parentNode.querySelector('.fullmk').textContent=off?'（満席）':'';});}
+document.querySelectorAll('[name="'+q+'"]').forEach(function(e){e.addEventListener('change',draw);});window.addEventListener('pageshow',draw);draw();});})();</script>
 <script>(function(){var f=document.querySelector('form'),b=f&&f.querySelector('button[type=submit]');if(!b)return;var t=b.textContent;
 f.addEventListener('submit',function(){setTimeout(function(){b.disabled=true;b.textContent='送信中…';},0);});
 window.addEventListener('pageshow',function(){b.disabled=false;b.textContent=t;});})();</script>
@@ -373,6 +395,15 @@ function submitAnswer(db, form0, body, uToken) {
       throw Object.assign(new Error(`ケーキを選ぶか、「${m.or}」にご記入ください`), { statusCode: 400 });
     }
   }
+  // 満席の日にち×時間帯は受け付けない（画面で選べなくしているが、古い画面から送られた場合も止める）
+  form.fields.forEach((f, i) => {
+    const fu = fullRule(form.fields, i);
+    if (!fu) return;
+    const d = answers[form.fields[fu.dateIdx].label];
+    if (fu.pairs.some((p) => p.date === d && p.option === answers[f.label])) {
+      throw Object.assign(new Error(`${d}の${answers[f.label]}は満席になりました。ほかの時間帯をお選びください`), { statusCode: 400 });
+    }
+  });
   const qtyFields = form.fields.filter((f) => f.type === 'qty');
   if (qtyFields.some((f) => f.required) && !qtyFields.some((f) => answers[f.label])) {
     throw Object.assign(new Error('ご希望の数を1つ以上お選びください'), { statusCode: 400 });
