@@ -67,7 +67,9 @@ function normalizeFields(fields) {
       ? f.full.map((x) => ({ date: String((x && x.date) || '').trim().slice(0, 40), option: String((x && x.option) || '').trim() }))
           .filter((x) => x.date && options.includes(x.option)).slice(0, 100)
       : [];
-    out.push({ label, type, options, required: !!f.required, ...closed, ...(full.length ? { full } : {}) });
+    // このフォームだけ選べない日（お店のお休みとは別）。['2026-12-23', …]（2026-12-14 モンテローザ様：ホールケーキはクリスマス3日間を受けない）
+    const off = type === 'date' ? require('./businessdays').parseList(f.off).slice(0, 120) : [];
+    out.push({ label, type, options, required: !!f.required, ...closed, ...(full.length ? { full } : {}), ...(off.length ? { off } : {}) });
   }
   return out;
 }
@@ -216,7 +218,8 @@ function renderPublicPage(form, tenantName) {
     const req = f.required ? ' required' : '';
     const label = `<label class="q">${escapeHtml(f.label)}${f.required ? ' <span class="req">必須</span>' : ''}</label>`;
     if (f.type === 'date') {
-      const days = require('./businessdays').availableDates(form.closed_dates);
+      const offs = new Set(f.off || []);
+      const days = require('./businessdays').availableDates(form.closed_dates).filter((d) => !offs.has(d.ymd));
       const opts = ['<option value="">選択してください</option>'].concat(days.map((d) => `<option>${escapeHtml(d.label)}</option>`)).join('');
       return `${label}<select name="q${i}"${req}>${opts}</select><div class="multi-hint">※ お休みの日は選べません</div>`;
     }
@@ -374,7 +377,11 @@ function submitAnswer(db, form0, body, uToken) {
     if (f.type === 'date') {
       const v = String(body[`q${i}`] || '').trim();
       if (!v && !f.required) { answers[f.label] = ''; return; }
-      const chk = require('./businessdays').checkDate(v, form.closed_dates);
+      const bdm = require('./businessdays');
+      if ((f.off || []).some((ymd) => bdm.labelOf(ymd) === v)) {
+        throw Object.assign(new Error(`${v}は、このフォームではご予約を承っておりません。別の日をお選びください。`), { statusCode: 400 });
+      }
+      const chk = bdm.checkDate(v, form.closed_dates);
       if (!chk.ok) throw Object.assign(new Error(chk.error), { statusCode: 400 });
       answers[f.label] = v;
       return;

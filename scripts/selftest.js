@@ -2192,6 +2192,19 @@ await check('受け取り日：お休みの日は選べない・送られても�
   assert.strictEqual(JSON.parse(db.prepare('SELECT answers_json j FROM form_answers WHERE id=?').get(r.answer_id).j)['受け取り日'], okDay);
   assert.ok(forms.renderErrorPage('x<b>', '店').includes('x&lt;b&gt;') && forms.renderErrorPage('x', '店').includes('戻って選び直す'), '理由と戻るボタン');
   assert.strictEqual(require('../src/reservations').pickKeys(f.fields).date, '受け取り日', '予約一覧でも受け取り日として扱う');
+
+  // このフォームだけ選べない日（お店のお休みとは別。2026-12-14 モンテローザ様 ホールケーキのクリスマス3日間）
+  const days0 = bd.availableDates(form.closed_dates);
+  const offY = days0[1].ymd;
+  forms.updateForm(db, TENANT, f.id, { fields: f.fields.map((x) => (x.type === 'date' ? { ...x, off: [offY, 'x'] } : x)) });
+  const fo = forms.getForm(db, TENANT, f.id);
+  assert.deepStrictEqual(fo.fields[1].off, [offY], '選べない日が保存される（日付でない物は捨てる）');
+  const formO = { ...fo, closed_dates: form.closed_dates };
+  const pageO = forms.renderPublicPage(formO, '店');
+  assert.ok(!pageO.includes(`<option>${bd.labelOf(offY)}</option>`) && pageO.includes(`<option>${days0[0].label}</option>`), 'その日だけ選択肢から消え、ほかの日は残る');
+  assert.throws(() => forms.submitAnswer(db, formO, { q0: '山田', q1: bd.labelOf(offY) }, null), /このフォームではご予約を承っておりません/, '古い画面から送られても止める');
+  assert.ok(forms.submitAnswer(db, formO, { q0: '鈴木', q1: days0[0].label }, null).answer_id, 'ほかの日は受け付ける');
+  assert.ok(forms.renderPublicPage(form, '店').includes(`<option>${bd.labelOf(offY)}</option>`), 'お店のお休み（ほかのフォーム）には影響しない');
 });
 
 await check('1回の予約で複数の種類（ケーキごとに台数を選ぶ）・まとめて1件で見える（2026-10-11 岡田さんのご要望）', () => {
