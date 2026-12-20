@@ -584,6 +584,7 @@ function migrate(db) {
   addCol('tenants', 'kpi_targets', 'kpi_targets TEXT');
   addCol('tenants', 'line_channel_id', 'line_channel_id TEXT');
   addCol('tenants', 'greeting_text', 'greeting_text TEXT');
+  addCol('tenants', 'industry', 'industry TEXT'); // 入力欄の例文を出し分ける業種（src/examples.js のキー。NULL=そのほか）
   addCol('tenants', 'line_token_expires_at', 'line_token_expires_at INTEGER');
   addCol('tenants', 'line_token_auto', 'line_token_auto INTEGER NOT NULL DEFAULT 0');
   // 誕生日（MM-DD形式）

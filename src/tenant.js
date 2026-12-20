@@ -5,6 +5,7 @@ const { newId } = require('./sign');
 const { hashPassword } = require('./auth');
 const { encrypt, decrypt } = require('./cryptobox');
 const crypto = require('crypto');
+const examples = require('./examples');
 
 // 院ごとの連携情報のうち、暗号化して保存するフィールド
 const SECRET_FIELDS = [
@@ -64,9 +65,11 @@ function updateTenantSettings(db, id, fields) {
     'name', 'line_oa_add_url', 'line_destination', 'owner_line_user_id',
     'meta_pixel_id', 'meta_test_event_code', 'tiktok_pixel_id',
     'google_enabled', 'match_window_sec', 'silent_mode',
-    'line_channel_id', 'line_token_expires_at', 'line_token_auto', 'greeting_text', 'owner_claim_code', 'notice_mail_off', 'meta_ads_off',
+    'line_channel_id', 'line_token_expires_at', 'line_token_auto', 'greeting_text', 'owner_claim_code', 'notice_mail_off', 'meta_ads_off', 'industry',
     ...SECRET_FIELDS,
   ];
+  // 業種は決まった候補だけ受け付ける（知らない値は「そのほか」にする）
+  if (fields.industry !== undefined) fields = Object.assign({}, fields, { industry: fields.industry ? examples.normalize(String(fields.industry)) : null });
   // 長期トークンを手で貼ったときは、自動更新の対象から外す（自動更新が手の長期トークンを30日トークンで置き換えないように）
   if (fields.line_channel_access_token && !('line_token_auto' in fields)) {
     fields = Object.assign({}, fields, { line_token_auto: 0, line_token_expires_at: null });
@@ -135,6 +138,10 @@ function publicSettings(tenant) {
     silent_mode: !!tenant.silent_mode,
     owner_line_user_id: tenant.owner_line_user_id || null,
     greeting_text: tenant.greeting_text || '',
+    industry: examples.normalize(tenant.industry),
+    industry_set: !!tenant.industry,
+    industries: examples.listIndustries(),
+    examples: examples.examplesFor(tenant.industry),
     owner_claim_code: tenant.owner_claim_code || '',
     notice_mail_off: !!tenant.notice_mail_off,
     public_token: tenant.public_token || null,

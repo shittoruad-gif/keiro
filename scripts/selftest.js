@@ -988,6 +988,45 @@ console.log('— 業種別プリセット —');
   assert.ok(db.prepare('SELECT COUNT(*) n FROM autoreplies WHERE tenant_id=?').get(TENANT).n >= 1);
 });
 
+// 業種ごとの例文（入力欄の「例）」）
+  await check('examples: どの業種も全キーがそろう・絵文字なし・知らない業種は「そのほか」', () => {
+  const examples = require('../src/examples');
+  const EMOJI_EX = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+  for (const it of examples.listIndustries()) {
+    const ex = examples.examplesFor(it.key);
+    for (const k of examples.KEYS) assert.ok(ex[k] && ex[k].length > 3, it.key + '.' + k);
+    assert.ok(!EMOJI_EX.test(JSON.stringify(ex)), it.key + ' に絵文字');
+  }
+  assert.deepStrictEqual(examples.examplesFor('zzz'), examples.examplesFor('other'));
+  assert.deepStrictEqual(examples.examplesFor(null), examples.examplesFor('other'));
+  assert.ok(/ダンサー/.test(examples.examplesFor('nightlife').broadcast_text));
+  assert.ok(!/肩こり|施術|来院/.test(JSON.stringify(examples.examplesFor('nightlife'))), '整体の言葉が混ざっている');
+  assert.strictEqual(examples.listIndustries().slice(-1)[0].key, 'other');
+});
+  await check('examples: 設定に業種を保存すると、その業種の例文が返る', () => {
+  const db = freshDb();
+  const tenantmod2 = require('../src/tenant');
+  let t = db.prepare('SELECT * FROM tenants WHERE id=?').get(TENANT);
+  let pub = tenantmod2.publicSettings(t);
+  assert.strictEqual(pub.industry, 'other'); assert.strictEqual(pub.industry_set, false);
+  tenantmod2.updateTenantSettings(db, TENANT, { industry: 'nightlife' });
+  t = db.prepare('SELECT * FROM tenants WHERE id=?').get(TENANT); pub = tenantmod2.publicSettings(t);
+  assert.strictEqual(pub.industry, 'nightlife'); assert.ok(/ダンサー/.test(pub.examples.broadcast_text));
+  tenantmod2.updateTenantSettings(db, TENANT, { industry: '<script>' });
+  assert.strictEqual(db.prepare('SELECT industry FROM tenants WHERE id=?').get(TENANT).industry, 'other');
+  tenantmod2.updateTenantSettings(db, TENANT, { name: 'x' });
+  assert.strictEqual(db.prepare('SELECT industry FROM tenants WHERE id=?').get(TENANT).industry, 'other');
+});
+  await check('examples: 画面の data-ex は、用意したキーだけを使っている', () => {
+  const examples = require('../src/examples');
+  const fs2 = require('fs'), path2 = require('path');
+  const htmlSrc = fs2.readFileSync(path2.join(__dirname, '..', 'public', 'app.html'), 'utf8') + fs2.readFileSync(path2.join(__dirname, '..', 'public', 'assets', 'app.js'), 'utf8');
+  const used = new Set(); let m; const re = /data-ex(?:="|': ')(\w+)/g;
+  while ((m = re.exec(htmlSrc))) used.add(m[1]);
+  assert.ok(used.size >= 8, 'data-ex が少ない: ' + used.size);
+  for (const k of used) assert.ok(examples.KEYS.includes(k), '知らないキー: ' + k);
+});
+
 // 38) 適用範囲の切り替え（応答のみ）
   await check('presets: applyAutoreplies=falseならステップのみ', () => {
   const db = freshDb();
