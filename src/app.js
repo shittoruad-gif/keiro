@@ -697,6 +697,48 @@ ${body}
     return tenant;
   }
 
+  // ---------------------------------------------------------------------
+  // 友だち追加の経路を返す（2026-12-21・Moveactの予約システムが、あいさつの1文を経路に合わせるために使う）
+  //   POST /hooks/:token/route {line_user_id}  ヘッダ x-keiro-forward-token 必須（転送と同じ合言葉）
+  //   ①この方の友だち追加が10分以内に紐づいていればそのリンク
+  //   ②まだなら、直前 followHintWindowSec 秒の人のクリックが1種類のリンクだけのとき、そのリンク（読むだけ・記録は変えない）
+  //   ③分からなければ link_id: null。呼ぶ側は分からないときは今までのあいさつを返す。
+  //   返すのはリンクのIDと名前だけ（IP・端末の情報は返さない）。
+  // ---------------------------------------------------------------------
+  app.post('/hooks/:token/route', limiter, express.json({ type: () => true, limit: '8kb' }), (req, res) => {
+    if (!verifyForwardToken(config.forwardToken, req.headers['x-keiro-forward-token'])) return res.status(401).json({ ok: false });
+    const tenant = bookingHookTenant(req, res);
+    if (!tenant) return;
+    let b = req.body;
+    if (typeof b === 'string') { try { b = JSON.parse(b); } catch { b = {}; } }
+    const uid = String((b && b.line_user_id) || '').trim();
+    if (!uid || uid.length > 64) return res.status(400).json({ ok: false, error: 'line_user_id は必須です' });
+    try {
+      const now = Date.now();
+      const linkName = (id) => (db.prepare('SELECT name FROM links WHERE id = ? AND tenant_id = ?').get(id, tenant.id) || {}).name || null;
+      const f = db.prepare(
+        `SELECT c.link_id, f.match_method FROM follows f JOIN clicks c ON c.id = f.click_id
+         WHERE f.tenant_id = ? AND f.line_user_id = ? AND f.status = 'matched' AND f.created_at >= ?
+         ORDER BY f.created_at DESC LIMIT 1`
+      ).get(tenant.id, uid, now - 10 * 60 * 1000);
+      if (f && f.link_id) return res.json({ ok: true, link_id: f.link_id, link_name: linkName(f.link_id), method: f.match_method || 'matched' });
+      const win = Math.max(0, config.followHintWindowSec || 0);
+      if (win > 0) {
+        const { isHumanClick } = require('./botua');
+        const cands = db.prepare(
+          `SELECT link_id, ip, ua FROM clicks WHERE tenant_id = ? AND matched = 0 AND created_at >= ? AND created_at <= ?
+           ORDER BY created_at DESC LIMIT 100`
+        ).all(tenant.id, now - win * 1000, now).filter((c) => isHumanClick(c.ua, c.ip));
+        const ids = new Set(cands.map((c) => c.link_id));
+        if (ids.size === 1) { const id = cands[0].link_id; return res.json({ ok: true, link_id: id, link_name: linkName(id), method: 'hint' }); }
+      }
+      return res.json({ ok: true, link_id: null });
+    } catch (e) {
+      logger.error('route lookup failed', { err: String((e && e.message) || e) });
+      return res.json({ ok: true, link_id: null });
+    }
+  });
+
   app.post('/hooks/:token/booking', limiter, express.json({ type: () => true, limit: '32kb' }), async (req, res) => {
     const tenant = bookingHookTenant(req, res);
     if (!tenant) return;

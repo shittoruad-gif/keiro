@@ -1768,6 +1768,36 @@ console.log('— タグ条件分岐 / セグメント / ファネル / AI下書�
     assert.strictEqual(db2.prepare('SELECT COUNT(*) n FROM clicks').get().n, 3);
   });
 
+  await check('経路の問い合わせ: 合言葉が要る・紐づいた追加はそのリンク・直前の人のクリックが1種類ならそのリンク・混ざれば null（2026-12-21）', async () => {
+    const cfg = require('../src/config'); const savedFt = cfg.forwardToken; cfg.forwardToken = 'ft-test';
+    const db3 = openDb(':memory:');
+    const T = Date.now(); const IPH = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_6 like Mac OS X)';
+    db3.prepare("INSERT INTO tenants (id,email,password_hash,role,status,webhook_token,created_at) VALUES ('t_r','r@x','x','tenant','active','wr',?)").run(T);
+    for (const id of ['lnk_blog', 'lnk_site']) db3.prepare("INSERT INTO links (id, tenant_id, name, oa_add_url, media, created_at) VALUES (?, 't_r', ?, 'https://lin.ee/x', 'web', ?)").run(id, id + 'の名前', T);
+    db3.prepare("INSERT INTO clicks (id, tenant_id, link_id, ip, ua, matched, created_at) VALUES ('ck1','t_r','lnk_blog','126.0.0.1',?,1,?)").run(IPH, T - 60000);
+    db3.prepare("INSERT INTO follows (id, tenant_id, line_user_id, click_id, match_method, status, created_at) VALUES ('f1','t_r','Uaaa','ck1','follow','matched',?)").run(T - 30000);
+    const { createApp } = require('../src/app');
+    const server = createApp(db3).listen(0);
+    try {
+      const base = `http://127.0.0.1:${server.address().port}/hooks/wr/route`;
+      const ask = (uid, ft = 'ft-test') => fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-keiro-forward-token': ft }, body: JSON.stringify({ line_user_id: uid }) });
+      assert.strictEqual((await ask('Uaaa', 'wrong')).status, 401, '合言葉が違えば答えない');
+      const a = await (await ask('Uaaa')).json();
+      assert.strictEqual(a.link_id, 'lnk_blog'); assert.strictEqual(a.link_name, 'lnk_blogの名前');
+      assert.ok(!('ip' in a) && !('ua' in a), 'IP・端末の情報は返さない');
+      // まだ紐づいていない方：直前の人のクリックが1種類（ボットのクリックは数えない）
+      db3.prepare("INSERT INTO clicks (id, tenant_id, link_id, ip, ua, matched, created_at) VALUES ('ck2','t_r','lnk_site','126.0.0.2',?,0,?),('ck3','t_r','lnk_blog','1.1.1.1','WordPress/7.2; https://x',0,?)").run(IPH, T - 20000, T - 10000);
+      const b = await (await ask('Ubbb')).json();
+      assert.strictEqual(b.link_id, 'lnk_site'); assert.strictEqual(b.method, 'hint');
+      assert.strictEqual(db3.prepare("SELECT matched FROM clicks WHERE id='ck2'").get().matched, 0, '問い合わせだけでは記録を変えない');
+      // 人のクリックが2種類に混ざると決めない
+      db3.prepare("INSERT INTO clicks (id, tenant_id, link_id, ip, ua, matched, created_at) VALUES ('ck4','t_r','lnk_blog','126.0.0.3',?,0,?)").run(IPH, T - 5000);
+      const c = await (await ask('Uccc')).json();
+      assert.strictEqual(c.link_id, null);
+      assert.strictEqual((await fetch(base.replace('/wr/', '/nope/'), { method: 'POST', headers: { 'x-keiro-forward-token': 'ft-test' }, body: '{"line_user_id":"U"}' })).status, 404);
+    } finally { server.close(); cfg.forwardToken = savedFt; }
+  });
+
   await check('analytics: ファネルの段階集計（クリック→追加→紐づけ→フォーム→CV）', () => {
   const db = freshDb();
   const analytics = require('../src/analytics');
