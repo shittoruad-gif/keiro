@@ -1,7 +1,7 @@
 'use strict';
 
 // 入力欄の「例）…」を、お店の業種に合わせて出し分ける。
-// - 業種は tenants.industry（設定画面で選ぶ）。未設定・知らない値は 'other'（どの業種でも通じる言い回し）。
+// - 業種は tenants.industry（設定画面で選ぶ）。未設定のお店は今までの例文のまま（LEGACY）。知らない値は 'other'。
 // - ここにあるのは入力欄の見本だけ。お客様に届く文には使わない。
 // - 絵文字・料金の断定・効果の約束は入れない（selftestで確かめる）。
 // 業種を足すときは INDUSTRIES に1件足し、足りないキーは自動で 'other' の文になる。
@@ -117,7 +117,23 @@ const INDUSTRIES = {
   },
 };
 
+// 業種を選んでいないお店に出す文。この仕組みを入れる前の例文をそのまま残している（既存のお店の画面を変えないため）。
+const LEGACY = {
+  "ai_text": "例) 岡山市の整体院「◯◯整体院」です。腰痛・肩こり・産後の骨盤矯正が得意で、営業時間は平日9時〜19時…（メニュー・料金・住所・電話番号など、書けるだけ書くほど精度が上がります）",
+  "broadcast_text": "例）今週末まで！初回オフ＆肩こり集中ケアのご案内です。ご予約はこちら→ …",
+  "birthday_text": "例) お誕生日おめでとうございます\nいつもご愛顧ありがとうございます！\n本日はお誕生日特典として施術1,000円OFFクーポンをプレゼントします\nぜひこの機会にご来店ください",
+  "card_name": "例) Moveactポイントカード",
+  "card_reward": "例) 次回施術1,000円OFFクーポンをプレゼント！スタッフへお声がけください。",
+  "ticket_name": "例) 整体 5回券",
+  "form_name": "例) 初回問診票",
+  "form_tag": "例) 問診済",
+  "tag_visited": "例) 来院済",
+  "form_opts": "選択式のみ・カンマ区切り（例: 肩こり,腰痛,その他）"
+};
+
+/** 空（未設定）は '' のまま。知らない値は 'other'。 */
 function normalize(key) {
+  if (key === null || key === undefined || key === '') return '';
   return Object.prototype.hasOwnProperty.call(INDUSTRIES, key) ? key : 'other';
 }
 
@@ -127,13 +143,15 @@ function listIndustries() {
   return keys.map((k) => ({ key: k, name: INDUSTRIES[k].name }));
 }
 
-/** その業種の例文一式。その業種に無いキーは 'other' の文で埋める。 */
+/** その業種の例文一式。未設定は今までの文（LEGACY）。その業種に無いキーは 'other' の文で埋める。 */
 function examplesFor(key) {
+  const n = normalize(key);
+  if (!n) return Object.assign({}, LEGACY);
   const base = INDUSTRIES.other.ex;
-  const own = INDUSTRIES[normalize(key)].ex;
+  const own = INDUSTRIES[n].ex;
   const out = {};
   for (const k of KEYS) out[k] = own[k] || base[k];
   return out;
 }
 
-module.exports = { KEYS, INDUSTRIES, normalize, listIndustries, examplesFor };
+module.exports = { KEYS, INDUSTRIES, LEGACY, normalize, listIndustries, examplesFor };

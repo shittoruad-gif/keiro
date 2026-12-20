@@ -299,8 +299,9 @@ async function loadSettings() {
   applyExamples(s.examples);
   if (f.industry) {
     f.industry.textContent = '';
+    f.industry.appendChild(el('option', { value: '', text: '選んでいません（今までの例文のまま）' }));
     for (const it of (s.industries || [])) f.industry.appendChild(el('option', { value: it.key, text: it.name }));
-    f.industry.value = s.industry || 'other';
+    f.industry.value = s.industry || '';
   }
   f.line_oa_add_url.value = s.line_oa_add_url || '';
   if (f.greeting_text) f.greeting_text.value = s.greeting_text || '';
@@ -447,7 +448,7 @@ function stepRow(index, msg) {
     if ((msg && msg.cond_tag ? (msg.cond_mode === 'not' ? 'not' : 'has') : '') === v) o.setAttribute('selected', 'selected');
     condMode.appendChild(o);
   }
-  const condTag = el('input', { class: 'step-cond-tag', placeholder: exText('tag_visited', '例) 来店済'), 'data-ex': 'tag_visited', style: 'width:130px;font-size:12px' });
+  const condTag = el('input', { class: 'step-cond-tag', placeholder: exText('tag_visited', '例) 来院済'), 'data-ex': 'tag_visited', style: 'width:130px;font-size:12px' });
   condTag.value = (msg && msg.cond_tag) || '';
   condTag.style.display = condMode.value ? '' : 'none';
   condMode.addEventListener('change', () => { condTag.style.display = condMode.value ? '' : 'none'; });
@@ -1280,7 +1281,7 @@ async function refresh() {
 document.getElementById('settings-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target, msg = document.getElementById('settings-msg');
-  const payload = { line_oa_add_url: f.line_oa_add_url.value.trim(), meta_pixel_id: f.meta_pixel_id.value.trim(), greeting_text: f.greeting_text ? f.greeting_text.value.trim() : undefined, industry: f.industry && f.industry.value ? f.industry.value : undefined };
+  const payload = { line_oa_add_url: f.line_oa_add_url.value.trim(), meta_pixel_id: f.meta_pixel_id.value.trim(), greeting_text: f.greeting_text ? f.greeting_text.value.trim() : undefined, industry: f.industry ? f.industry.value : undefined };
   if (f.silent_mode) payload.silent_mode = f.silent_mode.checked ? 1 : 0;
   if (f.meta_ads_off) payload.meta_ads_off = f.meta_ads_off.checked ? 1 : 0;
   // 秘密情報は入力があったときだけ送る（空なら現状維持）
@@ -2600,7 +2601,7 @@ function formFieldRow(f) {
   const typ = el('select', { class: 'ff-type' });
   for (const [v, t] of [['text', '1行の記入'], ['textarea', '長文の記入'], ['select', 'プルダウン選択'], ['radio', 'ボタン選択（1つ）'], ['checkbox', 'チェックボックス（複数選択可）'], ['birthday', '生年月日（回答者の誕生日に自動登録）'], ['qty', '数を選ぶ（商品ごと・選択肢に 1台,2台…）'], ['date', '受け取り日（お休みの日は選べない）']]) typ.appendChild(el('option', { value: v, text: t }));
   row.appendChild(el('div', { class: 'field' }, [el('label', { text: '答え方' }), typ]));
-  const opts = el('input', { class: 'ff-opts', placeholder: exText('form_opts', '選択式のみ・カンマ区切り（例: はじめて,2回目以上,その他）'), 'data-ex': 'form_opts' });
+  const opts = el('input', { class: 'ff-opts', placeholder: exText('form_opts', '選択式のみ・カンマ区切り（例: 肩こり,腰痛,その他）'), 'data-ex': 'form_opts' });
   row.appendChild(el('div', { class: 'field' }, [el('label', { text: '選択肢' }), opts]));
   const req = el('input', { class: 'ff-req', type: 'checkbox', style: 'width:auto' });
   row.appendChild(el('div', { class: 'field' }, [el('label', { text: '必須' }), req]));

@@ -998,7 +998,9 @@ console.log('— 業種別プリセット —');
     assert.ok(!EMOJI_EX.test(JSON.stringify(ex)), it.key + ' に絵文字');
   }
   assert.deepStrictEqual(examples.examplesFor('zzz'), examples.examplesFor('other'));
-  assert.deepStrictEqual(examples.examplesFor(null), examples.examplesFor('other'));
+  assert.deepStrictEqual(examples.examplesFor(null), examples.LEGACY);
+  assert.deepStrictEqual(examples.examplesFor(''), examples.LEGACY);
+  assert.ok(/肩こり/.test(examples.LEGACY.broadcast_text), '未設定は今までの文');
   assert.ok(/ダンサー/.test(examples.examplesFor('nightlife').broadcast_text));
   assert.ok(!/肩こり|施術|来院/.test(JSON.stringify(examples.examplesFor('nightlife'))), '整体の言葉が混ざっている');
   assert.strictEqual(examples.listIndustries().slice(-1)[0].key, 'other');
@@ -1008,7 +1010,8 @@ console.log('— 業種別プリセット —');
   const tenantmod2 = require('../src/tenant');
   let t = db.prepare('SELECT * FROM tenants WHERE id=?').get(TENANT);
   let pub = tenantmod2.publicSettings(t);
-  assert.strictEqual(pub.industry, 'other'); assert.strictEqual(pub.industry_set, false);
+  assert.strictEqual(pub.industry, ''); assert.strictEqual(pub.industry_set, false);
+  assert.deepStrictEqual(pub.examples, require('../src/examples').LEGACY);
   tenantmod2.updateTenantSettings(db, TENANT, { industry: 'nightlife' });
   t = db.prepare('SELECT * FROM tenants WHERE id=?').get(TENANT); pub = tenantmod2.publicSettings(t);
   assert.strictEqual(pub.industry, 'nightlife'); assert.ok(/ダンサー/.test(pub.examples.broadcast_text));
@@ -1016,6 +1019,8 @@ console.log('— 業種別プリセット —');
   assert.strictEqual(db.prepare('SELECT industry FROM tenants WHERE id=?').get(TENANT).industry, 'other');
   tenantmod2.updateTenantSettings(db, TENANT, { name: 'x' });
   assert.strictEqual(db.prepare('SELECT industry FROM tenants WHERE id=?').get(TENANT).industry, 'other');
+  tenantmod2.updateTenantSettings(db, TENANT, { industry: '' });
+  assert.strictEqual(db.prepare('SELECT industry FROM tenants WHERE id=?').get(TENANT).industry, null);
 });
   await check('examples: 画面の data-ex は、用意したキーだけを使っている', () => {
   const examples = require('../src/examples');
@@ -1025,6 +1030,8 @@ console.log('— 業種別プリセット —');
   while ((m = re.exec(htmlSrc))) used.add(m[1]);
   assert.ok(used.size >= 8, 'data-ex が少ない: ' + used.size);
   for (const k of used) assert.ok(examples.KEYS.includes(k), '知らないキー: ' + k);
+  const esc = (t) => t.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/\n/g, '&#10;');
+  for (const k of ['broadcast_text', 'ticket_name', 'form_name', 'birthday_text']) assert.ok(htmlSrc.includes('data-ex="' + k + '" placeholder="' + esc(examples.LEGACY[k]) + '"'), '最初の文が今までと違う: ' + k);
 });
 
 // 38) 適用範囲の切り替え（応答のみ）

@@ -69,7 +69,7 @@ function updateTenantSettings(db, id, fields) {
     ...SECRET_FIELDS,
   ];
   // 業種は決まった候補だけ受け付ける（知らない値は「そのほか」にする）
-  if (fields.industry !== undefined) fields = Object.assign({}, fields, { industry: fields.industry ? examples.normalize(String(fields.industry)) : null });
+  if (fields.industry !== undefined) fields = Object.assign({}, fields, { industry: examples.normalize(fields.industry === null ? '' : String(fields.industry)) || null });
   // 長期トークンを手で貼ったときは、自動更新の対象から外す（自動更新が手の長期トークンを30日トークンで置き換えないように）
   if (fields.line_channel_access_token && !('line_token_auto' in fields)) {
     fields = Object.assign({}, fields, { line_token_auto: 0, line_token_expires_at: null });

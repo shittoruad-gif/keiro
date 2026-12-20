@@ -242,7 +242,7 @@
       </div>
       <details style="margin-bottom:8px">
         <summary style="cursor:pointer;font-size:13px;color:#42505e">ホームページがない場合はこちら（お店の紹介文を貼り付け）</summary>
-        <textarea id="ai-text" rows="5" data-ex="ai_text" placeholder="例) 岡山市の「◯◯店」です。得意なこと・人気のメニュー・営業時間は平日10時〜19時…（メニュー・料金・住所・電話番号など、書けるだけ書くほど精度が上がります）" style="width:100%;margin-top:6px;padding:10px 12px;border:1px solid #cfe0da;border-radius:8px;font-size:13px;font-family:inherit"></textarea>
+        <textarea id="ai-text" rows="5" data-ex="ai_text" placeholder="例) 岡山市の整体院「◯◯整体院」です。腰痛・肩こり・産後の骨盤矯正が得意で、営業時間は平日9時〜19時…（メニュー・料金・住所・電話番号など、書けるだけ書くほど精度が上がります）" style="width:100%;margin-top:6px;padding:10px 12px;border:1px solid #cfe0da;border-radius:8px;font-size:13px;font-family:inherit"></textarea>
       </details>
       <p class="hint" style="margin:0 0 8px">「おまかせで全部つくる」は、確認画面をはさまず <b>自動メッセージ・自動返信・振り分けボット・事前アンケート・前日リマインド・メニューボタン（背景画像の生成まで）</b>を一気に構築します。あとから各欄で自由に直せます。</p>
       <p class="msg" id="ai-msg"></p>
@@ -502,7 +502,7 @@
           <button type="button" class="ghost" id="tpl-del" style="font-size:12px">選択中の定型文を削除</button>
           <button type="button" class="ghost" id="bcast-ai" style="font-size:12px;display:none;border-color:#0E8388;color:#0A6468">AIに下書きを頼む</button>
         </div>
-        <div class="field full"><label>本文 *</label><textarea name="text" rows="3" required data-ex="broadcast_text" placeholder="例）今月のお知らせです。くわしくはこちら→ …" style="border:1px solid var(--line);border-radius:6px;padding:9px 10px;font-family:inherit;font-size:14px;width:100%"></textarea></div>
+        <div class="field full"><label>本文 *</label><textarea name="text" rows="3" required data-ex="broadcast_text" placeholder="例）今週末まで！初回オフ＆肩こり集中ケアのご案内です。ご予約はこちら→ …" style="border:1px solid var(--line);border-radius:6px;padding:9px 10px;font-family:inherit;font-size:14px;width:100%"></textarea></div>
         <div class="field full">
           <p class="hint" style="margin:0 0 4px">※ 本文に {name} と書くと友だちの名前に自動で置き換わります。「リンククリック計測」の {url:ID}、「回答フォーム」の {form:ID} も使えます。</p>
           <div id="bcast-img"></div>
@@ -669,7 +669,7 @@
       <p class="hint"><b>誕生日配信とは？</b> 友だちの誕生日（月日）を登録しておくと、当日の朝に自動でお祝いメッセージ（クーポン等）を送れます。また来ていただくきっかけ作りに効果的です。誕生日の登録は「友だち管理」の各行から行えます。</p>
       <form id="bdc-form" class="form">
         <div class="field"><label>キャンペーン名 *</label><input name="name" required placeholder="例) お誕生日おめでとうキャンペーン"></div>
-        <div class="field full"><label>送信文 *</label><textarea name="text" rows="4" required data-ex="birthday_text" placeholder="例) お誕生日おめでとうございます&#10;いつもご利用ありがとうございます。&#10;お誕生日の月に、ささやかな特典をご用意しています。&#10;ぜひこの機会にご来店ください" style="border:1px solid var(--line);border-radius:6px;padding:9px 10px;font-family:inherit;font-size:14px;width:100%"></textarea></div>
+        <div class="field full"><label>送信文 *</label><textarea name="text" rows="4" required data-ex="birthday_text" placeholder="例) お誕生日おめでとうございます&#10;いつもご愛顧ありがとうございます！&#10;本日はお誕生日特典として施術1,000円OFFクーポンをプレゼントします&#10;ぜひこの機会にご来店ください" style="border:1px solid var(--line);border-radius:6px;padding:9px 10px;font-family:inherit;font-size:14px;width:100%"></textarea></div>
         <div class="field actions"><button type="submit">キャンペーンを作成</button></div>
       </form>
       <p class="msg" id="bdc-msg"></p>
@@ -684,9 +684,9 @@
       <h2>スタンプカード（デジタルポイントカード）</h2>
       <p class="hint"><b>スタンプカードとは？</b> 紙のポイントカードのLINE版です。来店ごとにスタンプを押し、規定数に達すると友だちへLINEで特典を自動通知します。スタンプは「友だち管理」の各行の「スタンプ」ボタンから付与できます。</p>
       <form id="scd-form" class="form">
-        <div class="field"><label>カード名 *</label><input name="name" required data-ex="card_name" placeholder="例) ◯◯店ポイントカード"></div>
+        <div class="field"><label>カード名 *</label><input name="name" required data-ex="card_name" placeholder="例) Moveactポイントカード"></div>
         <div class="field"><label>必要スタンプ数</label><input name="required_stamps" type="number" min="1" max="50" value="10" placeholder="10"></div>
-        <div class="field full"><label>報酬テキスト *</label><input name="reward_text" required data-ex="card_reward" placeholder="例) 次回のご利用で特典をプレゼント。スタッフへお声がけください。"></div>
+        <div class="field full"><label>報酬テキスト *</label><input name="reward_text" required data-ex="card_reward" placeholder="例) 次回施術1,000円OFFクーポンをプレゼント！スタッフへお声がけください。"></div>
         <div class="field actions"><button type="submit">カードを作成</button></div>
       </form>
       <p class="msg" id="scd-msg"></p>
@@ -702,7 +702,7 @@
       <p class="hint"><b>回数券・コースとは？</b> 紙の回数券のLINE版です。代金はいつもどおりお店のレジで受け取り、「友だち管理」の各行の「回数券」ボタンから発行します。お客様のLINEに券が届き、来店のときにその画面を見せてもらって、店員が「1回使う」を押します（押し間違いは5分以内なら取り消せます）。<br>お客様がLINEで「回数券」と送ると、残りの回数とご本人用の画面のリンクが自動で返ります（返信なので通数は使いません）。リッチメニューに「回数券」と送るボタンを置くと便利です。ほかの配信文にも <code>{tickets}</code> と書くと、ご本人用のリンクになります。<br>有効期限は発行日から180日（6か月）以内にしておくと、法律上の手続き（前払式支払手段）の対象になりません。それより長くする場合は、事前にご相談ください。</p>
       <form id="tkp-form" class="form">
         <div class="field"><label>種類 *</label><select name="kind"><option value="ticket">回数券（○回分）</option><option value="course">コース（月○回まで）</option></select></div>
-        <div class="field full"><label>券の名前 *</label><input name="name" required maxlength="60" data-ex="ticket_name" placeholder="例) 5回券"></div>
+        <div class="field full"><label>券の名前 *</label><input name="name" required maxlength="60" data-ex="ticket_name" placeholder="例) 整体 5回券"></div>
         <div class="field" data-tk="ticket"><label>何回分</label><input name="total_count" type="number" min="1" max="200" value="5"></div>
         <div class="field" data-tk="course" style="display:none"><label>月に何回まで</label><input name="per_month" type="number" min="1" max="31" value="2"></div>
         <div class="field"><label>有効期限（発行日から何日・180日以内がおすすめ）</label><input name="valid_days" type="number" min="1" max="3650" value="180" placeholder="空欄＝期限なし"></div>
@@ -829,10 +829,10 @@
       <h2>回答フォーム（アンケート・事前問診）</h2>
       <p class="hint"><b>回答フォームとは？</b> 質問を並べた回答ページを作って、友だちに答えてもらえる機能です（アンケート・事前問診など）。配信本文に {form:ID} と書くと友だち別のURLに自動変換され、誰が回答したか分かります。回答した友だちに自動でタグを付けることもできます。</p>
       <form id="form-create" class="form">
-        <div class="field"><label>フォーム名（管理用） *</label><input name="name" required data-ex="form_name" placeholder="例) ご予約フォーム"></div>
+        <div class="field"><label>フォーム名（管理用） *</label><input name="name" required data-ex="form_name" placeholder="例) 初回問診票"></div>
         <div class="field"><label>タイトル（友だちに表示） *</label><input name="title" required placeholder="例) ご来店前アンケート"></div>
         <div class="field full"><label>説明文（任意）</label><input name="description" placeholder="例) ご来店前にお答えください（1分で終わります）"></div>
-        <div class="field"><label>回答時に付けるタグ（任意）</label><input name="tag" data-ex="form_tag" placeholder="例) 回答済"></div>
+        <div class="field"><label>回答時に付けるタグ（任意）</label><input name="tag" data-ex="form_tag" placeholder="例) 問診済"></div>
       </form>
       <div style="margin:10px 0 4px;font-weight:700;font-size:13px;color:#42505e">質問</div>
       <div id="form-fields"></div>
