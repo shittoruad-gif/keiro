@@ -147,7 +147,7 @@ function getStats(db, tenantId, now) {
     active: n("SELECT COUNT(*) n FROM friends WHERE tenant_id = ? AND status = 'active'"),
     total: n('SELECT COUNT(*) n FROM friends WHERE tenant_id = ?'),
     blocked: n("SELECT COUNT(*) n FROM friends WHERE tenant_id = ? AND status = 'blocked'"),
-    clicks: n('SELECT COUNT(*) n FROM clicks WHERE tenant_id = ? AND created_at >= ?', since),
+    clicks: n('SELECT COUNT(*) n FROM clicks WHERE tenant_id = ? AND created_at >= ? AND keiro_human(ua, ip) = 1', since),
     broadcasts: n("SELECT COUNT(*) n FROM broadcasts WHERE tenant_id = ? AND status = 'sent' AND created_at >= ?", since),
     sources,
   };

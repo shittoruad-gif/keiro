@@ -14,12 +14,14 @@
  * （ダッシュボードのクリック数表示は現状のまま。表示の扱いは別途判断する）
  */
 const BOT_UA_RE =
-  /facebookexternalhit|meta-externalagent|curl|wget|bot\b|crawler|spider|preview|python-requests|okhttp|Go-http|node-fetch|axios|HeadlessChrome|Slackbot|Twitterbot|LinkedInBot|Discordbot|WhatsApp|TelegramBot|Applebot|bingbot|Googlebot/i;
+  /facebookexternalhit|meta-externalagent|curl|wget|bot\b|crawler|spider|preview|python-requests|okhttp|Go-http|node-fetch|axios|HeadlessChrome|Slackbot|Twitterbot|LinkedInBot|Discordbot|WhatsApp|TelegramBot|Applebot|bingbot|Googlebot|WordPress\/|Chrome-Lighthouse|PageSpeed/i;
 
 /** UA文字列が bot と判定できるか（UAが無い場合も bot 扱い＝人のタップとは見なさない） */
 function isBotUa(ua) {
   const s = String(ua || '');
   if (!s.trim()) return true;
+  // 2026-12-21：中身が「Mozilla/5.0」だけのUAは、ブラウザではなく自動の取得（Moveactの記録で約120件）。
+  if (s.trim() === 'Mozilla/5.0') return true;
   return BOT_UA_RE.test(s);
 }
 
@@ -32,4 +34,12 @@ function isBotUa(ua) {
 const META_IP_RE = /^(173\.252|31\.13|69\.63|69\.171|66\.220|57\.141|157\.240|129\.134|179\.60|185\.60|204\.15|102\.132|163\.70|147\.75|185\.89)\./;
 function isMetaIp(ip) { return META_IP_RE.test(String(ip || '')); }
 
-module.exports = { isBotUa, BOT_UA_RE, isMetaIp };
+/**
+ * 画面・レポートに出す「人のクリック」か（2026-12-21）。
+ * Moveactの記録では、ブログのリンクのクリック15,499件のうち約15,300件が
+ * ホームページ（WordPress）自身の巡回、Threadsのリンク約2万件のほとんどがプレビューの取得だった。
+ * 記録そのものは消さず、数えるときにだけ外す（SQLでは keiro_human(ua, ip) として使う。db.js で登録）。
+ */
+function isHumanClick(ua, ip) { return !isBotUa(ua) && !isMetaIp(ip); }
+
+module.exports = { isBotUa, BOT_UA_RE, isMetaIp, isHumanClick };

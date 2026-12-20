@@ -118,7 +118,7 @@ function periodStats(db, tenantId, start, end, now) {
   const retentionCut = config.retentionDays > 0 ? (now || Date.now()) - config.retentionDays * DAY : -Infinity;
   const clicksKnown = start >= retentionCut;
   const clicks = clicksKnown
-    ? one('SELECT COUNT(*) n FROM clicks WHERE tenant_id=? AND created_at>=? AND created_at<?', start, end)
+    ? one('SELECT COUNT(*) n FROM clicks WHERE tenant_id=? AND created_at>=? AND created_at<? AND keiro_human(ua, ip) = 1', start, end)
     : null;
   const broadcastMsgs = db.prepare(
     "SELECT COALESCE(SUM(sent_count),0) n FROM broadcasts WHERE tenant_id=? AND status='sent' AND COALESCE(updated_at,created_at)>=? AND COALESCE(updated_at,created_at)<?"

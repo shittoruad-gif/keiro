@@ -12,7 +12,7 @@ function getSummary(db, tenantId) {
   const bcastReach = db.prepare("SELECT COALESCE(SUM(sent_count),0) n FROM broadcasts WHERE tenant_id = ? AND status = 'sent'").get(tenantId).n;
 
   const conversions = n("SELECT COUNT(*) n FROM follows WHERE tenant_id = ? AND status = 'matched'");
-  const clicks      = n('SELECT COUNT(*) n FROM clicks WHERE tenant_id = ?');
+  const clicks      = n('SELECT COUNT(*) n FROM clicks WHERE tenant_id = ? AND keiro_human(ua, ip) = 1');
   const stepSends   = db.prepare(
     'SELECT COUNT(*) n FROM step_sends ss JOIN step_enrollments se ON ss.enrollment_id = se.id WHERE se.tenant_id = ? AND ss.ok = 1'
   ).get(tenantId).n;
@@ -69,7 +69,7 @@ function getFunnel(db, tenantId, days) {
   return {
     days: days || 30,
     stages: [
-      { key: 'clicks',  label: '広告クリック',    value: n('SELECT COUNT(*) n FROM clicks WHERE tenant_id = ? AND created_at >= ?') },
+      { key: 'clicks',  label: '広告クリック',    value: n('SELECT COUNT(*) n FROM clicks WHERE tenant_id = ? AND created_at >= ? AND keiro_human(ua, ip) = 1') },
       { key: 'follows', label: '友だち追加',      value: n('SELECT COUNT(*) n FROM follows WHERE tenant_id = ? AND created_at >= ?') },
       { key: 'matched', label: '広告と紐づけ',    value: n("SELECT COUNT(*) n FROM follows WHERE tenant_id = ? AND created_at >= ? AND status = 'matched'") },
       { key: 'forms',   label: 'フォーム回答',    value: n('SELECT COUNT(DISTINCT COALESCE(line_user_id, id)) n FROM form_answers WHERE tenant_id = ? AND created_at >= ?') },

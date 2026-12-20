@@ -1576,7 +1576,7 @@ console.log('— 署名 / トークン —');
   db.prepare('UPDATE tenants SET created_at = ? WHERE id = ?').run(prevMid - 40 * 86400000, TENANT);
   friends.upsertFollow(db, { tenantId: TENANT, lineUserId: 'Urep1' });
   db.prepare('UPDATE friends SET created_at=? WHERE tenant_id=? AND line_user_id=?').run(prevMid, TENANT, 'Urep1');
-  db.prepare(`INSERT INTO clicks (id, tenant_id, link_id, matched, created_at) VALUES ('clk_rep', ?, 'lnk_test', 0, ?)`).run(TENANT, prevMid);
+  db.prepare(`INSERT INTO clicks (id, tenant_id, link_id, ua, matched, created_at) VALUES ('clk_rep', ?, 'lnk_test', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 0, ?)`).run(TENANT, prevMid);
   const sent = [];
   const sender = async (m) => { sent.push(m); };
   // 毎月1日9時のふりをして実行
@@ -1753,12 +1753,27 @@ console.log('— タグ条件分岐 / セグメント / ファネル / AI下書�
   assert.deepStrictEqual(friends.getRecipients(db, TENANT, 'segment', or.id), [], '削除後は空(誤爆防止)');
 });
 
+  await check('人のクリックだけ数える: WordPressの巡回・プレビュー・UAなし・MetaのIPは数えず、記録は残す（2026-12-21）', () => {
+    const { isHumanClick } = require('../src/botua');
+    assert.strictEqual(isHumanClick('WordPress/7.1.5; https://moveact.net', '1.2.3.4'), false);
+    assert.strictEqual(isHumanClick('Mozilla/5.0', '1.2.3.4'), false);
+    assert.strictEqual(isHumanClick('facebookexternalhit/1.1', '1.2.3.4'), false);
+    assert.strictEqual(isHumanClick('', '1.2.3.4'), false);
+    assert.strictEqual(isHumanClick('Mozilla/5.0 (iPhone; CPU iPhone OS 26_6 like Mac OS X) AppleWebKit/605.1.15', '173.252.1.1'), false);
+    assert.strictEqual(isHumanClick('Mozilla/5.0 (iPhone; CPU iPhone OS 26_6 like Mac OS X) AppleWebKit/605.1.15', '126.1.2.3'), true);
+    const db2 = openDb(':memory:');
+    db2.pragma('foreign_keys = OFF');
+    db2.prepare("INSERT INTO clicks (id, tenant_id, link_id, ip, ua, created_at) VALUES ('h1','t','l','126.1.2.3','Mozilla/5.0 (iPhone; CPU iPhone OS 26_6 like Mac OS X)',1),('b1','t','l','1.2.3.4','WordPress/7.2; https://x',1),('b2','t','l','1.2.3.4',NULL,1)").run();
+    assert.strictEqual(db2.prepare('SELECT COUNT(*) n FROM clicks WHERE tenant_id=? AND keiro_human(ua, ip) = 1').get('t').n, 1);
+    assert.strictEqual(db2.prepare('SELECT COUNT(*) n FROM clicks').get().n, 3);
+  });
+
   await check('analytics: ファネルの段階集計（クリック→追加→紐づけ→フォーム→CV）', () => {
   const db = freshDb();
   const analytics = require('../src/analytics');
   const now = Date.now();
   db.prepare("INSERT INTO links (id, tenant_id, name, media, oa_add_url, created_at) VALUES ('lnk_f', ?, 'l', 'meta', 'https://line.me/x', ?)").run(TENANT, now);
-  const insClick = db.prepare("INSERT INTO clicks (id, tenant_id, link_id, ip, created_at) VALUES (?, ?, 'lnk_f', '1.1.1.1', ?)");
+  const insClick = db.prepare("INSERT INTO clicks (id, tenant_id, link_id, ip, ua, created_at) VALUES (?, ?, 'lnk_f', '1.1.1.1', 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', ?)");
   for (let i = 0; i < 5; i++) insClick.run('clk_f' + i, TENANT, now - 1000);
   db.prepare("INSERT INTO follows (id, tenant_id, line_user_id, status, created_at) VALUES ('flw_f1', ?, 'Uf1', 'matched', ?)").run(TENANT, now - 900);
   db.prepare("INSERT INTO follows (id, tenant_id, line_user_id, status, created_at) VALUES ('flw_f2', ?, 'Uf2', 'pending', ?)").run(TENANT, now - 900);

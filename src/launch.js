@@ -19,7 +19,7 @@ const REMIND_INTERVAL_MS = 7 * 24 * 3600 * 1000; // 同じ院への再通知は7
 function getProgress(db, tenant) {
   const one = (sql, ...a) => db.prepare(sql).get(tenant.id, ...a);
   const printed = !!tenant.poster_printed_at;
-  const clicks = one('SELECT COUNT(*) n FROM clicks WHERE tenant_id = ?').n;
+  const clicks = one('SELECT COUNT(*) n FROM clicks WHERE tenant_id = ? AND keiro_human(ua, ip) = 1').n;
   const friends = one("SELECT COUNT(*) n FROM friends WHERE tenant_id = ? AND status = 'active'").n;
   // 2026-10-25：トークンが入っているだけでは「設定はすべて完了」「正常に動作しております」と言わない。
   // Channel secret・失効の印なし・LINEからの連絡を一度でも受け取った、がそろったときだけ（linetoken.health の working）

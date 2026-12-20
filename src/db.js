@@ -1009,6 +1009,8 @@ function openDb(dbPath) {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   }
   const db = new Database(dbPath || ':memory:');
+  // 画面に出すクリック数は人のクリックだけにする（botua.js isHumanClick）。記録は消さない。
+  db.function('keiro_human', { deterministic: true }, (ua, ip) => (require('./botua').isHumanClick(ua, ip) ? 1 : 0));
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.exec(SCHEMA);

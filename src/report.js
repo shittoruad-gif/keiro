@@ -22,7 +22,7 @@ function buildMonthlyStats(db, tenantId, start, end) {
   const one = (sql, ...a) => db.prepare(sql).get(...a).n;
   return {
     friends_added: one('SELECT COUNT(*) n FROM friends WHERE tenant_id=? AND created_at>=? AND created_at<?', tenantId, start, end),
-    clicks: one('SELECT COUNT(*) n FROM clicks WHERE tenant_id=? AND created_at>=? AND created_at<?', tenantId, start, end),
+    clicks: one('SELECT COUNT(*) n FROM clicks WHERE tenant_id=? AND created_at>=? AND created_at<? AND keiro_human(ua, ip) = 1', tenantId, start, end),
     matched: one("SELECT COUNT(*) n FROM follows WHERE tenant_id=? AND status='matched' AND created_at>=? AND created_at<?", tenantId, start, end),
     broadcasts: one("SELECT COUNT(*) n FROM broadcasts WHERE tenant_id=? AND status='sent' AND COALESCE(updated_at,created_at)>=? AND COALESCE(updated_at,created_at)<?", tenantId, start, end),
     broadcast_msgs: db.prepare("SELECT COALESCE(SUM(sent_count),0) s FROM broadcasts WHERE tenant_id=? AND status='sent' AND COALESCE(updated_at,created_at)>=? AND COALESCE(updated_at,created_at)<?").get(tenantId, start, end).s,

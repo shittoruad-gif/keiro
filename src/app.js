@@ -2098,7 +2098,8 @@ ${body}
   api.get('/links', (req, res) => {
     const rows = db.prepare(
       `SELECT l.*,
-        (SELECT COUNT(*) FROM clicks c WHERE c.link_id = l.id) AS clicks,
+        (SELECT COUNT(*) FROM clicks c WHERE c.link_id = l.id AND keiro_human(c.ua, c.ip) = 1) AS clicks,
+        (SELECT COUNT(*) FROM clicks c WHERE c.link_id = l.id) AS clicks_all,
         (SELECT COUNT(*) FROM follows f JOIN clicks c2 ON f.click_id = c2.id WHERE c2.link_id = l.id AND f.status='matched') AS follows
        FROM links l WHERE l.tenant_id = ? ORDER BY l.created_at DESC`
     ).all(req.tenant.id);
@@ -2149,7 +2150,7 @@ ${body}
   api.get('/stats', (req, res) => {
     const tid = req.tenant.id;
     const one = (sql, ...a) => db.prepare(sql).get(tid, ...a).n;
-    const clicks = one('SELECT COUNT(*) n FROM clicks WHERE tenant_id = ?');
+    const clicks = one('SELECT COUNT(*) n FROM clicks WHERE tenant_id = ? AND keiro_human(ua, ip) = 1');
     const follows = one('SELECT COUNT(*) n FROM follows WHERE tenant_id = ?');
     const matched = one("SELECT COUNT(*) n FROM follows WHERE tenant_id = ? AND status='matched'");
     const pbOk = one('SELECT COUNT(*) n FROM postbacks WHERE tenant_id = ? AND ok = 1');
@@ -3369,7 +3370,7 @@ ${body}
     ).all();
     res.json(rows.map((t) => {
       const st = billing.subscriptionState(db, t);
-      const clicks = db.prepare('SELECT COUNT(*) n FROM clicks WHERE tenant_id = ?').get(t.id).n;
+      const clicks = db.prepare('SELECT COUNT(*) n FROM clicks WHERE tenant_id = ? AND keiro_human(ua, ip) = 1').get(t.id).n;
       const follows = db.prepare("SELECT COUNT(*) n FROM follows WHERE tenant_id = ? AND status='matched'").get(t.id).n;
       return { ...t, billing_status: st.status, billing_active: st.active, clicks, follows };
     }));
