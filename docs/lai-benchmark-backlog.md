@@ -15,7 +15,7 @@
 | 1 | ダッシュボード | ✅ あり（KPI・配信・CV） | app/analytics |
 | 2 | 友だち管理 | ✅ あり | friends.js |
 | 3 | 個別チャット | ✅ あり（受信箱＋AI返信候補） | inbox.js / aisetup.suggestReplies |
-| 4 | シナリオ配信 | 🔶 直列のみ（条件分岐なし。流入経路別トリガーは対応） | steps.js |
+| 4 | シナリオ配信 | ✅ 分岐あり（2026-12-22 実物で確認：タグ付きシナリオ audience_tag・通ごとのタグ条件 cond_tag・流入経路別。会話ボット／フォーム回答／診断の結果タグで登録） | steps.js / identify.js / diagnosis.js |
 | 5 | 一斉配信（絞込・予約） | ✅ あり（audience_type＋scheduled_at） | broadcast.js |
 | 6 | ワークフロー（トリガー→条件→アクション） | ❌ なし（誕生日・リマインダー等は固定用途で個別実装） | birthday/reminders |
 | 7 | 自動応答 | ✅ あり | autoreply.js |

@@ -81,6 +81,9 @@ function isCannedText(db, tenant, text) {
   try {
     if (db.prepare("SELECT 1 FROM bot_flows WHERE tenant_id = ? AND trigger_type = 'keyword' AND TRIM(trigger_keyword) = ? LIMIT 1").get(tenant.id, t)) return true;
   } catch (e) { /* noop */ }
+  try { // 診断（体質チェックなど）の合言葉
+    if (db.prepare('SELECT 1 FROM diag_quizzes WHERE tenant_id = ? AND TRIM(trigger_keyword) = ? LIMIT 1').get(tenant.id, t)) return true;
+  } catch (e) { /* noop */ }
   try { // 来店カードの合言葉（受付のQR）
     if (db.prepare('SELECT 1 FROM stamp_cards WHERE tenant_id = ? AND (TRIM(trigger_keyword) = ? OR TRIM(prev_trigger_keyword) = ?) LIMIT 1').get(tenant.id, t, t)) return true;
   } catch (e) { /* noop */ }

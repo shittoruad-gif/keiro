@@ -522,6 +522,25 @@
       <div id="bot-editor" style="margin-top:12px"></div>
     </section>
 
+    <!-- 診断（体質チェックなど：答えを数えてタイプを出す） -->
+    <section class="panel" id="sec-diag" data-level="advanced" data-group="auto">
+      <h2>診断（質問に答えてタイプが分かる）</h2>
+      <p class="hint"><b>診断とは？</b> 質問をボタンで順に答えてもらい、答えを数えて「あなたは〇〇タイプ」と結果を送ります（例：体質チェック 5問）。結果のタイプは<b>タグ</b>として付くので、ステップ配信の「この通を送る相手（タグ）」でタイプ別に中身を分けられます。<br>
+      はじめ方：<b>友だち追加のあいさつの後</b>に案内を出す／<b>決まった言葉</b>（例：リッチメニューの「体質チェック」）が届いたら案内を出す。<br>
+      保存されるのは、選んだタイプの記号（A・B・C…）と結果だけです。受け直したときは、同じ診断のタイプのタグだけを付け替えます（ほかのタグには触りません）。</p>
+      <div class="form" style="margin-bottom:10px">
+        <div class="field actions">
+          <button type="button" id="diag-new" class="primary">＋ 体質チェックの見本から作る</button>
+        </div>
+      </div>
+      <p class="msg" id="diag-msg"></p>
+      <table class="grid">
+        <thead><tr><th>名前</th><th>はじめ方</th><th class="num">質問</th><th class="num">回答数</th><th>状態</th><th></th></tr></thead>
+        <tbody id="diag-body"><tr><td colspan="6" class="empty">読み込み中…</td></tr></tbody>
+      </table>
+      <div id="diag-editor" style="margin-top:12px"></div>
+    </section>
+
     <!-- 受信箱（1:1チャット） -->
     <section class="panel" id="sec-inbox" data-group="talk">
       <h2>受信箱（1対1チャット）<span id="inbox-badge" style="display:none;background:#d0021b;color:#fff;border-radius:10px;font-size:12px;padding:2px 8px;margin-left:8px;vertical-align:middle">0</span></h2>

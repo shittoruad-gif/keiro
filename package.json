@@ -9,6 +9,7 @@
     "seed": "node scripts/seed.js",
     "selftest": "node scripts/selftest.js",
     "test:reports": "node scripts/test-client-reports.js",
+    "test:diagnosis": "node scripts/test-diagnosis.js",
     "backup": "node scripts/backup.js"
   },
   "engines": {

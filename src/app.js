@@ -28,6 +28,7 @@ const friends = require('./friends');
 const broadcast = require('./broadcast');
 const autoreply = require('./autoreply');
 const identify = require('./identify');
+const diagnosis = require('./diagnosis');
 const richmenu = require('./richmenu');
 const presets = require('./presets');
 const analytics = require('./analytics');
@@ -1294,6 +1295,7 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
     const pendingAutoReplies = []; // キーワード自動応答
     const newFollowUserIds = [];   // プロフィール取得対象
     const pendingIdentify = [];    // 自己申告フロー（follow時・push）
+    const pendingDiagIntro = [];   // 診断の案内（follow時・push）
     const pendingRich = [];        // 会話ボット リッチ返信（ボタン/カルーセル/多段分岐・reply）
     const pendingOwner = [];       // お店の方（通知先LINE）からの商品の連絡：終売・再開・一覧・新作・写真（2026-10-09）
     for (const ev of events) {
@@ -1305,6 +1307,15 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
       if (ev.type === 'postback' && lineUserId && ev.postback && ev.postback.data) {
         // 計測専用モードでは、そのpostbackは他ツールのメニュー操作。Keiroは介入しない。
         if (silent) continue;
+        // 診断（体質チェックなど）：答えを数えて次の質問／結果を返す
+        if (String(ev.postback.data).startsWith('dg:')) {
+          try {
+            const dg = diagnosis.handlePostback(db, tenant, lineUserId, ev.postback.data);
+            if (dg && dg.tag) richmenu.applyMenuForUser(db, tenant, lineUserId).catch(() => {});
+            if (dg && dg.messages.length && ev.replyToken) pendingRich.push({ replyToken: ev.replyToken, messages: dg.messages.slice(0, 5) });
+          } catch (e) { logger.error('diag postback error', { err: String((e && e.message) || e) }); }
+          continue;
+        }
         try {
           const out = identify.handlePostback(db, tenant, lineUserId, ev.postback.data);
           friends.addScore(db, tenant.id, lineUserId, 2);
@@ -1441,7 +1452,10 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
           }
           // キーワードで起動する会話ボット（ボタン/カルーセル）を優先。無ければ通常の自動応答。
           const kwFlow = identify.getKeywordFlow(db, tenant.id, ev.message.text);
-          if (kwFlow) {
+          const kwQuiz = kwFlow ? null : diagnosis.getKeywordQuiz(db, tenant.id, ev.message.text);
+          if (kwQuiz) {
+            msgs.push(...diagnosis.buildIntroMessages(kwQuiz)); // 診断の案内（はじめるボタン）
+          } else if (kwFlow) {
             const frk = db.prepare('SELECT display_name FROM friends WHERE tenant_id=? AND line_user_id=?').get(tenant.id, lineUserId);
             msgs.push(...identify.buildFlowMessages(identify.withName(kwFlow, frk && frk.display_name)));
           } else {
@@ -1548,6 +1562,11 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
           identify.markAsked(db, tenant.id, lineUserId); // 質問回数を記録（見逃し救済の起点）
         }
       } catch (e) { logger.error('identify flow lookup error', { err: String((e && e.message) || e) }); }
+      // 診断（体質チェックなど）の案内を、あいさつの後に出す設定のお店
+      try {
+        const quiz = diagnosis.getFollowQuiz(db, tenant.id);
+        if (quiz) pendingDiagIntro.push({ userId: lineUserId, quiz });
+      } catch (e) { logger.error('diag follow lookup error', { err: String((e && e.message) || e) }); }
 
       const token = signToken(config.secret, { fid: followId, uid: lineUserId, iat: Date.now() });
       // 挨拶に載せるリンクは短縮（長い署名トークンをそのまま見せない）。/s/→/claim?t= に302で戻る。
@@ -1614,6 +1633,10 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
         }
         pushMessages(accessToken, r.userId, identify.buildFlowMessages(flow))
           .catch((e) => logger.error('identify send error', { err: String((e && e.message) || e) }));
+      }
+      for (const r of pendingDiagIntro) {
+        pushMessages(accessToken, r.userId, diagnosis.buildIntroMessages(r.quiz))
+          .catch((e) => logger.error('diag intro send error', { err: String((e && e.message) || e) }));
       }
     })().catch((e) => logger.error('follow send error', { err: String((e && e.message) || e) }));
   });
@@ -2335,6 +2358,35 @@ ${card && card.min_interval_hours ? `<p class="foot">ポイントは受付のQR�
   // 治療院向け「初めて/通院中」フローを一括生成（初期セット）
   api.post('/bot-flows/seed-seitai', requirePro('bot'), (req, res) => {
     res.status(201).json(identify.seedSeitaiIdentify(db, req.tenant.id, { force: !!(req.body && req.body.force) }));
+  });
+
+  // ---- 診断（体質チェックなど・プロ）：質問・選択肢・タイプ・結果の文をお店ごとに設定 ----
+  // 消す操作は作らない（止めるだけ）。答えの記録は残す。
+  const diagBody = (b) => ({
+    ...(b.name !== undefined ? { name: b.name } : {}),
+    ...(b.trigger_keyword !== undefined ? { triggerKeyword: b.trigger_keyword } : {}),
+    ...(b.send_on_follow !== undefined ? { sendOnFollow: !!b.send_on_follow } : {}),
+    ...(b.active !== undefined ? { active: !!b.active } : {}),
+    ...(b.config !== undefined ? { config: b.config } : {}),
+  });
+  api.get('/diagnoses', (req, res) => res.json(diagnosis.listQuizzes(db, req.tenant.id)));
+  api.get('/diagnoses/sample', (req, res) => res.json(diagnosis.sampleTaishitsuConfig()));
+  api.post('/diagnoses', requirePro('bot'), (req, res) => {
+    const b = req.body || {};
+    const q = diagnosis.createQuiz(db, req.tenant.id, { ...diagBody(b), config: b.config || diagnosis.sampleTaishitsuConfig() });
+    if (q && q.error) return res.status(400).json(q);
+    res.status(201).json(q);
+  });
+  api.get('/diagnoses/:id', (req, res) => {
+    const q = diagnosis.getQuiz(db, req.tenant.id, req.params.id);
+    if (!q) return res.status(404).json({ error: 'not found' });
+    res.json(q);
+  });
+  api.put('/diagnoses/:id', requirePro('bot'), (req, res) => {
+    const q = diagnosis.updateQuiz(db, req.tenant.id, req.params.id, diagBody(req.body || {}));
+    if (!q) return res.status(404).json({ error: 'not found' });
+    if (q.error) return res.status(400).json(q);
+    res.json(q);
   });
 
   // ---- 友だち管理（テナント） ----
