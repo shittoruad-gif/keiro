@@ -97,7 +97,7 @@ function applyPlanLocks() {
   if (!hasFeature('reminders')) lock('sec-reminders');
   if (!hasFeature('forms')) lock('sec-forms');
   if (!hasFeature('roiDashboard')) { lock('sec-turl'); lock('roi-block'); }
-  if (!hasFeature('bot')) lock('sec-bot');
+  if (!hasFeature('bot')) { lock('sec-bot'); lock('sec-diag'); }
   if (!hasFeature('vacancy')) lock('sec-vacancy');
   if (!hasFeature('csvExport')) { const b = document.getElementById('frd-csv'); if (b) b.disabled = true; }
   if (!hasFeature('richmenuByTag')) {
@@ -2319,6 +2319,212 @@ async function saveBotFlow(btn) {
   });
 })();
 
+// ---- 診断（体質チェックなど：答えを数えてタイプを出す） ----
+let DIAG_LIST = [];
+const DIAG_KEYS = ['A', 'B', 'C', 'D', 'E'];
+
+async function loadDiagnoses() {
+  const body = document.getElementById('diag-body');
+  if (!body) return;
+  try { DIAG_LIST = await api('/diagnoses'); }
+  catch (e) { body.textContent = ''; body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '6', text: '読み込みに失敗しました' })])); return; }
+  body.textContent = '';
+  if (!DIAG_LIST.length) { body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '6', text: 'まだ診断がありません。上のボタンから作成できます。' })])); return; }
+  for (const q of DIAG_LIST) {
+    const how = [q.send_on_follow ? '友だち追加の後' : '', q.trigger_keyword ? ('言葉「' + q.trigger_keyword + '」') : ''].filter(Boolean).join('／') || '（未設定）';
+    const tr = el('tr');
+    tr.appendChild(el('td', { text: q.name }));
+    tr.appendChild(el('td', { text: how }));
+    tr.appendChild(el('td', { class: 'num', text: String(((q.config || {}).questions || []).length) }));
+    tr.appendChild(el('td', { class: 'num', text: String((q.stats && q.stats.done) || 0) }));
+    tr.appendChild(el('td', null, [el('span', { class: 'status' }, [el('span', { class: 'dot ' + (q.active ? 'active' : 'none') }), el('span', { text: q.active ? '有効' : '停止' })])]));
+    const actions = el('td');
+    const ed = el('button', { class: 'ghost', type: 'button', text: '編集' });
+    ed.addEventListener('click', () => openDiagEditor(q.id));
+    const tog = el('button', { class: 'ghost', type: 'button', text: q.active ? '停止' : '有効化' }); tog.style.marginLeft = '6px';
+    tog.addEventListener('click', async () => {
+      try { await api('/diagnoses/' + q.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ active: !q.active }) }); loadDiagnoses(); }
+      catch (e) { const m = document.getElementById('diag-msg'); m.className = 'msg err'; m.textContent = '変更に失敗: ' + e.message; }
+    });
+    actions.appendChild(ed); actions.appendChild(tog);
+    tr.appendChild(actions);
+    body.appendChild(tr);
+  }
+}
+
+function diagField(label, input, note) {
+  const f = el('div', { class: 'field' }, [el('label', { text: label }), input]);
+  if (note) f.appendChild(el('span', { class: 'hint', text: note }));
+  return f;
+}
+function diagInput(value, max, ph) { const i = el('input', { maxlength: String(max) }); i.value = value || ''; if (ph) i.placeholder = ph; i.style.cssText = 'border:1px solid var(--line);border-radius:6px;padding:9px 10px;font-size:14px;width:100%;min-width:0;box-sizing:border-box'; return i; }
+function diagArea(value, max, rows) { const t = el('textarea', { maxlength: String(max), rows: String(rows || 3) }); t.value = value || ''; t.style.cssText = 'width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:6px;padding:8px 10px;font:inherit;font-size:14px'; return t; }
+
+async function openDiagEditor(id) {
+  const box = document.getElementById('diag-editor');
+  const q = await api('/diagnoses/' + id);
+  const C = JSON.parse(JSON.stringify(q.config));
+  box.textContent = '';
+  const wrap = el('div', { class: 'form one' });
+  wrap.style.border = '1px solid var(--line)'; wrap.style.borderRadius = '10px'; wrap.style.padding = '12px';
+  box.appendChild(wrap);
+
+  const name = diagInput(q.name, 60);
+  const kw = diagInput(q.trigger_keyword, 40, '例) 体質チェック');
+  const fol = el('input', { type: 'checkbox' }); fol.checked = !!q.send_on_follow;
+  const intro = diagArea(C.intro_text, 500, 3);
+  const startL = diagInput(C.start_label, 20);
+  const header = diagArea(C.result_header, 200, 2);
+  const retryL = diagInput(C.retry_label, 20);
+  wrap.appendChild(el('h3', { text: '診断の編集' }));
+  wrap.appendChild(diagField('名前（管理用）', name));
+  wrap.appendChild(diagField('この言葉が届いたら案内を出す', kw, 'リッチメニューのボタンで送る言葉と同じにします'));
+  const folRow = el('label', null, [fol, el('span', { text: '友だち追加のあいさつの後に案内を出す' })]);
+  folRow.style.cssText = 'display:flex;gap:8px;align-items:center;font-size:14px'; fol.style.width = 'auto';
+  wrap.appendChild(folRow);
+  wrap.appendChild(diagField('案内の文', intro));
+  wrap.appendChild(diagField('はじめるボタンの文字（20字まで）', startL));
+  wrap.appendChild(diagField('結果の最初のひとこと', header));
+  wrap.appendChild(diagField('「もう一度」ボタンの文字（20字まで）', retryL));
+
+  // タイプ
+  const typesBox = el('div');
+  wrap.appendChild(el('h4', { text: 'タイプ（2〜5つ。結果のタグもここで決めます）' }));
+  wrap.appendChild(typesBox);
+  // 質問
+  const qsBox = el('div');
+  function renderTypes() {
+    typesBox.textContent = '';
+    C.types.forEach((t, i) => {
+      const card = el('div'); card.style.cssText = 'border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:8px';
+      const n = diagInput(t.name, 30); n.addEventListener('input', () => { t.name = n.value; renderQs(); });
+      const s = diagInput(t.short, 12); s.addEventListener('input', () => { t.short = s.value; });
+      const g = diagInput(t.tag, 60); g.addEventListener('input', () => { t.tag = g.value; });
+      const r = diagArea(t.result_text, 2000, 6); r.addEventListener('input', () => { t.result_text = r.value; });
+      card.appendChild(el('strong', { text: 'タイプ ' + DIAG_KEYS[i] }));
+      card.appendChild(diagField('名前', n));
+      card.appendChild(diagField('点数の行に出す短い名前', s));
+      card.appendChild(diagField('付けるタグ', g, 'ステップ配信の「対象タグ」に同じ言葉を入れると、このタイプの人だけに届きます'));
+      card.appendChild(diagField('結果の文', r));
+      if (C.types.length > 2) {
+        const del = el('button', { class: 'del', type: 'button', text: 'このタイプを外す' });
+        del.addEventListener('click', () => {
+          const k = DIAG_KEYS[i];
+          C.types.splice(i, 1);
+          // 外したタイプを指していた選択肢は、先頭のタイプへ。後ろの記号は1つ詰める
+          C.questions.forEach((qq) => qq.choices.forEach((ch) => {
+            if (ch.type === k) ch.type = 'A';
+            else if (DIAG_KEYS.indexOf(ch.type) > i) ch.type = DIAG_KEYS[DIAG_KEYS.indexOf(ch.type) - 1];
+          }));
+          renderTypes(); renderQs();
+        });
+        card.appendChild(del);
+      }
+      typesBox.appendChild(card);
+    });
+    if (C.types.length < 5) {
+      const add = el('button', { class: 'ghost', type: 'button', text: '＋ タイプを足す' });
+      add.addEventListener('click', () => { C.types.push({ name: '', short: '', tag: '', result_text: '' }); renderTypes(); renderQs(); });
+      typesBox.appendChild(add);
+    }
+  }
+  function renderQs() {
+    qsBox.textContent = '';
+    C.questions.forEach((qq, i) => {
+      const card = el('div'); card.style.cssText = 'border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:8px';
+      const t = diagInput(qq.text, 200); t.addEventListener('input', () => { qq.text = t.value; });
+      card.appendChild(el('strong', { text: '質問 ' + (i + 1) }));
+      card.appendChild(diagField('質問の文', t));
+      qq.choices.forEach((ch, j) => {
+        const row = el('div'); row.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin:4px 0';
+        const lab = diagInput(ch.label, 40); lab.style.flex = '1 1 200px'; lab.addEventListener('input', () => { ch.label = lab.value; });
+        const sel = el('select'); sel.style.cssText = 'flex:1 1 140px;min-width:0;border:1px solid var(--line);border-radius:6px;padding:8px;font-size:14px';
+        C.types.forEach((tp, k) => { const o = el('option', { value: DIAG_KEYS[k], text: '点 → ' + (tp.name || DIAG_KEYS[k]) }); if (ch.type === DIAG_KEYS[k]) o.selected = true; sel.appendChild(o); });
+        sel.addEventListener('change', () => { ch.type = sel.value; });
+        row.appendChild(lab); row.appendChild(sel);
+        if (qq.choices.length > 2) {
+          const d = el('button', { class: 'del', type: 'button', text: '外す' });
+          d.addEventListener('click', () => { qq.choices.splice(j, 1); renderQs(); });
+          row.appendChild(d);
+        }
+        card.appendChild(row);
+      });
+      const ctl = el('div'); ctl.style.marginTop = '4px';
+      if (qq.choices.length < 5) {
+        const a = el('button', { class: 'ghost', type: 'button', text: '＋ 選択肢' });
+        a.addEventListener('click', () => { qq.choices.push({ label: '', type: 'A' }); renderQs(); });
+        ctl.appendChild(a);
+      }
+      if (C.questions.length > 1) {
+        const d = el('button', { class: 'del', type: 'button', text: 'この質問を外す' }); d.style.marginLeft = '6px';
+        d.addEventListener('click', () => { C.questions.splice(i, 1); renderQs(); });
+        ctl.appendChild(d);
+      }
+      card.appendChild(ctl);
+      qsBox.appendChild(card);
+    });
+    if (C.questions.length < 10) {
+      const add = el('button', { class: 'ghost', type: 'button', text: '＋ 質問を足す' });
+      add.addEventListener('click', () => { C.questions.push({ text: '', choices: C.types.map((_, k) => ({ label: '', type: DIAG_KEYS[k] })).slice(0, 5) }); renderQs(); });
+      qsBox.appendChild(add);
+    }
+  }
+  renderTypes();
+  wrap.appendChild(el('h4', { text: '質問（1〜10問。選択肢ごとに、どのタイプに1点入るかを選びます）' }));
+  wrap.appendChild(qsBox);
+  renderQs();
+
+  // 結果のボタン
+  wrap.appendChild(el('h4', { text: '結果に付けるボタン（2つまで。「もう一度」は自動で付きます）' }));
+  const btnBox = el('div'); wrap.appendChild(btnBox);
+  const btnRows = [];
+  for (let i = 0; i < 2; i++) {
+    const b = C.buttons[i] || {};
+    const lab = diagInput(b.label, 20, 'ボタンの文字（例：オンライン相談について）');
+    const val = diagInput(b.uri || b.text, 1000, '押すと送る言葉、または https:// のリンク');
+    const row = el('div'); row.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin:4px 0';
+    lab.style.flex = '1 1 160px'; val.style.flex = '2 1 200px';
+    row.appendChild(lab); row.appendChild(val); btnBox.appendChild(row);
+    btnRows.push([lab, val]);
+  }
+
+  const msg = el('p', { class: 'msg' });
+  const save = el('button', { class: 'primary', type: 'button', text: '保存' });
+  save.addEventListener('click', async () => {
+    C.intro_text = intro.value; C.start_label = startL.value; C.result_header = header.value; C.retry_label = retryL.value;
+    C.questions.forEach((qq) => qq.choices.forEach((ch) => { if (DIAG_KEYS.indexOf(ch.type) >= C.types.length) ch.type = 'A'; }));
+    C.buttons = btnRows.map(([l, v]) => {
+      const lv = l.value.trim(), vv = v.value.trim();
+      if (!lv) return null;
+      return /^https?:\/\//.test(vv) ? { label: lv, uri: vv } : { label: lv, text: vv || lv };
+    }).filter(Boolean);
+    save.disabled = true;
+    try {
+      await api('/diagnoses/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.value, trigger_keyword: kw.value, send_on_follow: fol.checked, config: C }) });
+      msg.className = 'msg ok'; msg.textContent = '保存しました。';
+      loadDiagnoses();
+    } catch (e) { msg.className = 'msg err'; msg.textContent = '保存できませんでした：' + e.message; }
+    finally { save.disabled = false; }
+  });
+  wrap.appendChild(el('div', { class: 'field actions' }, [save]));
+  wrap.appendChild(msg);
+}
+
+(function initDiag() {
+  const neu = document.getElementById('diag-new');
+  if (neu) neu.addEventListener('click', async () => {
+    const msg = document.getElementById('diag-msg');
+    neu.disabled = true;
+    try {
+      const q = await api('/diagnoses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: '体質チェック', trigger_keyword: '体質チェック', send_on_follow: false, active: false }) });
+      msg.className = 'msg ok'; msg.textContent = '見本から作りました（まだ止めてあります）。中身を直して保存し、よければ「有効化」してください。';
+      await loadDiagnoses();
+      openDiagEditor(q.id);
+    } catch (e) { msg.className = 'msg err'; msg.textContent = '作成に失敗: ' + e.message; }
+    finally { neu.disabled = false; }
+  });
+})();
+
 // =====================================================================
 // 受信箱（1:1チャット）
 // =====================================================================
@@ -3573,7 +3779,7 @@ function endTour(markDone) {
   try { await loadMe(); } catch { return; }
   initAiSetup(); initRmAi(); loadAiSetup();
   applyPlanLocks();
-  await Promise.all([loadBilling(), loadSettings(), loadRmTemplates(), loadPresets(), loadAnalytics(), loadCoupons(), loadBirthdayCampaigns(), loadStampCards(), loadTickets(), loadBotFlows(), loadWizardStatus(), loadInbox(), loadReminders(), loadForms(), loadTrackedUrls(), loadTemplates(), loadRoi(), loadSupport(), loadSegments(), loadVacancy(), refresh()]);
+  await Promise.all([loadBilling(), loadSettings(), loadRmTemplates(), loadPresets(), loadAnalytics(), loadCoupons(), loadBirthdayCampaigns(), loadStampCards(), loadTickets(), loadBotFlows(), loadDiagnoses(), loadWizardStatus(), loadInbox(), loadReminders(), loadForms(), loadTrackedUrls(), loadTemplates(), loadRoi(), loadSupport(), loadSegments(), loadVacancy(), refresh()]);
   initSupport();
   initCancelRequest();
   initPreview();

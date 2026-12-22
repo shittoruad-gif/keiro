@@ -10,6 +10,7 @@
     "selftest": "node scripts/selftest.js",
     "test:reports": "node scripts/test-client-reports.js",
     "test:tickets": "node scripts/test-tickets.js",
+    "test:diagnosis": "node scripts/test-diagnosis.js",
     "backup": "node scripts/backup.js"
   },
   "engines": {

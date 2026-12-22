@@ -687,6 +687,34 @@ function migrate(db) {
   addCol('friends', 'identify_asked_at', 'identify_asked_at INTEGER');    // 最終質問時刻
   addCol('friends', 'identify_ask_count', 'identify_ask_count INTEGER NOT NULL DEFAULT 0'); // 質問回数
 
+  // 診断（体質チェックなど・2026-12-22）：質問・選択肢・タイプ・結果の文は config_json（お店ごと）。
+  // 答えは記号（A/B/C…）だけ残し、選択肢の文は残さない。
+  db.exec(`CREATE TABLE IF NOT EXISTS diag_quizzes (
+    id              TEXT PRIMARY KEY,
+    tenant_id       TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    trigger_keyword TEXT,                       -- この言葉が届いたら案内を出す（リッチメニュー用）
+    send_on_follow  INTEGER NOT NULL DEFAULT 0, -- 友だち追加のあいさつの後に案内を出す
+    active          INTEGER NOT NULL DEFAULT 1,
+    config_json     TEXT NOT NULL,
+    created_at      INTEGER NOT NULL,
+    updated_at      INTEGER
+  );`);
+  db.exec(`CREATE TABLE IF NOT EXISTS diag_sessions (
+    id           TEXT PRIMARY KEY,
+    tenant_id    TEXT NOT NULL,
+    quiz_id      TEXT NOT NULL,
+    line_user_id TEXT NOT NULL,
+    answers      TEXT NOT NULL DEFAULT '',    -- 例: ABACB（選んだタイプの記号だけ）
+    status       TEXT NOT NULL,               -- active / done / abandoned
+    result_key   TEXT,
+    started_at   INTEGER NOT NULL,
+    updated_at   INTEGER,
+    finished_at  INTEGER
+  );`);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_diag_quiz_tenant ON diag_quizzes (tenant_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_diag_sess_user ON diag_sessions (tenant_id, quiz_id, line_user_id, status)');
+
   // 1:1チャット受信箱（受信・送信の会話ログ）
   db.exec(`CREATE TABLE IF NOT EXISTS inbox_messages (
     id           TEXT PRIMARY KEY,
