@@ -4,7 +4,7 @@
 //
 // 対象は 2026-12 からのお申し込み（tenants.course あり）だけ。それより前のお客様は契約書の定めがあるので、これまでどおり運営が対応する。
 //   LINE構築を頼む      … 申請したらすぐ課金を止める。30日無料の間なら月額は0円
-//   Keiroではじめる     … 最低6か月（支払い6回）。途中の申請は受け付けておき、6回目の支払いのあとで止める。違約金の請求はしない
+//   Keiroではじめる・ライト … 最低6か月（支払い6回）。途中の申請は受け付けておき、6回目の支払いのあとで止める。違約金の請求はしない
 // どちらも、支払い済みの期間が終わるまでは使える（tenants.paid_until）。
 // 止められたと確認できたときだけ「解約済み」にする。確認できなければ1時間ごとにやり直し、運営へ1日1回知らせる。
 const config = require('./config');
@@ -16,12 +16,12 @@ const univapay = require('./univapay');
 const MIN_PAYMENTS = 6; // 規約 第4条の3
 const DAY = 24 * 3600 * 1000;
 
-const paidCount = (db, tenantId) => db.prepare('SELECT COUNT(*) n FROM payments WHERE tenant_id = ? AND amount = ?').get(tenantId, Number(config.planAmounts.pro)).n;
+const paidCount = (db, tenantId) => db.prepare('SELECT COUNT(*) n FROM payments WHERE tenant_id = ? AND amount IN (?, ?)').get(tenantId, Number(config.planAmounts.pro), Number(config.planAmounts.light)).n;
 const liveSubs = (db, tenantId) => db.prepare("SELECT * FROM subscriptions WHERE tenant_id = ? AND status <> 'canceled'").all(tenantId);
 
 /** 最低利用期間まで、あと何回の支払いが残っているか（0なら、いま止めてよい）。 */
 function remainingPayments(db, tenant) {
-  if (tenant.course !== 'keiro') return 0;
+  if (tenant.course !== 'keiro' && tenant.course !== 'light') return 0;
   const paid = paidCount(db, tenant.id);
   return paid === 0 ? 0 : Math.max(0, MIN_PAYMENTS - paid);
 }

@@ -444,7 +444,7 @@ async function supportReply(db, tenant, history, opts = {}) {
 ${SUPPORT_KNOWLEDGE}
 
 --- この院の利用状況 ---
-院名: ${tenant.name || '未設定'} / プラン: ${tenant.plan === 'light' ? '月4,980円（旧）' : '月9,800円'}
+院名: ${tenant.name || '未設定'} / プラン: ${tenant.plan === 'light' ? `ライト（月4,980円・使える機能に制限あり${tenant.course === 'light' ? '・最低利用期間6か月・構築代と修正は月額に含まれず有料。上の【料金】の2種類の条件はこの方には当てはまらない' : ''}）` : '月9,800円'}
 LINE連携: ${tenant.line_channel_access_token ? '設定済み' : '未設定'} / 計測リンク${counts.links}本 / ステップ配信${counts.steps}件 / 友だち${counts.friends}人
 
 --- 会話（古い順。「院」が質問者） ---

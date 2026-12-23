@@ -158,7 +158,7 @@ function lineOpen(id) {
   });
 })();
 
-const PLAN_LABEL = { pro: '月9,800円', light: '月4,980円（旧）' };
+const PLAN_LABEL = { pro: '月9,800円', light: 'ライト（月4,980円）' };
 
 async function loadCodes() {
   const rows = await api('/codes');

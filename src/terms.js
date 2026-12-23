@@ -11,10 +11,12 @@ const path = require('path');
 const config = require('./config');
 
 const TERMS_VERSION = '2026-12-23';
-const TERMS_FILE = path.join(__dirname, '..', 'public', 'legal', 'terms.html');
+const LEGAL = path.join(__dirname, '..', 'public', 'legal');
+const TERMS_FILE = path.join(LEGAL, 'terms.html');
 
 // 申し込みの種類（2026-12-23 三上様）。
 //   keiro … 最初からKeiro。申し込んだ日から月額9,800円。構築代は無料
+//   light … ライト。専用URL（/signup?course=light）でご案内した方だけ。当日から月額4,980円・最低6か月。条件は利用規約＋特約（terms-light.html）
 //   build … LINE構築。申込時に16,500円。Keiroが30日間無料で付き、31日目から月額9,800円（解約の連絡がなければ）
 const COURSES = {
   keiro: {
@@ -38,23 +40,38 @@ const COURSES = {
       '納品後の修正は有料です（30日間の無料期間中も同じ）。1回のご依頼につき3,300円（税込）からで、先に見積りをお出しします。月額9,800円のお支払いが始まったあとは、月3回まで無料です。',
     ],
   },
+  light: {
+    hidden: true, // 一般の登録画面には出さない
+    doc: { file: 'terms-light.html', path: '/terms/light', name: 'ライト特約' },
+    name: 'ライト',
+    price: '月額4,980円（税込）・無料期間なし・最低6か月',
+    summary: [
+      'お申し込みの日に最初の月額4,980円（税込・1店舗あたり）をお支払いいただき、以後、毎月自動でお支払いが続きます。無料期間はありません。',
+      '最低ご利用期間は6か月（月額のお支払い6回）です。途中で解約を申し込まれた場合は、6回目のお支払いのあとに自動で終わります。違約金はありません。',
+      '使える機能に制限があります。計測リンクは3本まで、ステップ配信は2件まで、一斉配信は月4回が目安です。受信箱・リマインダ・フォーム・会話ボット・広告への成果連携・詳しい分析・CSV出力などは使えません。',
+      '公式LINEの構築代と、設定後の修正の費用は、月額に含まれません。ご希望のときは、先に見積りをお出しします。',
+    ],
+  },
 };
-// どちらの申し込みにも共通
+// どの申し込みにも共通
 const COMMON = [
   '解約は、管理画面からいつでもお申し込みいただけます。お支払い済みの料金の返金や日割りはありません。',
 ];
 const isCourse = (c) => Object.prototype.hasOwnProperty.call(COURSES, String(c));
 const summaryFor = (course) => [...(isCourse(course) ? COURSES[course].summary : []), ...COMMON];
-/** 画面に渡す形 */
-const publicInfo = () => ({
+/** 画面に渡す形。専用URLの種類（hidden）は、それを名指しで開いたときだけ、それだけを返す */
+const publicInfo = (wanted) => ({
   version: TERMS_VERSION,
-  courses: Object.keys(COURSES).map((key) => ({ key, name: COURSES[key].name, price: COURSES[key].price, summary: summaryFor(key) })),
+  courses: Object.keys(COURSES)
+    .filter((key) => (isCourse(wanted) && COURSES[wanted].hidden ? key === wanted : !COURSES[key].hidden))
+    .map((key) => ({ key, name: COURSES[key].name, price: COURSES[key].price, summary: summaryFor(key), doc: COURSES[key].doc ? { path: COURSES[key].doc.path, name: COURSES[key].doc.name } : null })),
 });
 
-let cachedHash = null;
-function termsHash() {
-  if (!cachedHash) cachedHash = crypto.createHash('sha256').update(fs.readFileSync(TERMS_FILE)).digest('hex');
-  return cachedHash;
+/** 同意した文面のハッシュ。特約がある種類は、利用規約と特約を続けたもの */
+function termsHash(course) {
+  const h = crypto.createHash('sha256').update(fs.readFileSync(TERMS_FILE));
+  if (isCourse(course) && COURSES[course].doc) h.update(fs.readFileSync(path.join(LEGAL, COURSES[course].doc.file)));
+  return h.digest('hex');
 }
 
 function latest(db, tenantId) {
@@ -64,7 +81,7 @@ function latest(db, tenantId) {
 function record(db, tenant, source, course, now = Date.now()) {
   db.prepare(
     'INSERT INTO terms_acceptances (tenant_id, email, version, doc_sha256, source, course, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).run(tenant.id, tenant.email, TERMS_VERSION, termsHash(), source, course, now);
+  ).run(tenant.id, tenant.email, TERMS_VERSION, termsHash(course), source, course, now);
   return latest(db, tenant.id);
 }
 
@@ -86,7 +103,7 @@ function receiptText(tenant, row) {
     `Keiroの利用規約に同意いただきました。このメールは控えとして保管してください。\n\n` +
     `同意した日時：${when}\n規約の版：${row.version}\nメールアドレス：${tenant.email}\nお申し込み：${COURSES[row.course].name}（${COURSES[row.course].price}）\n\n` +
     `【主な内容】\n${summaryFor(row.course).map((s) => `・${s}`).join('\n')}\n\n` +
-    `利用規約：${config.baseUrl}/terms\n\n──────────\n株式会社しっとる（Keiro）`
+    `利用規約：${config.baseUrl}/terms\n${COURSES[row.course].doc ? `${COURSES[row.course].doc.name}：${config.baseUrl}${COURSES[row.course].doc.path}\n` : ''}\n──────────\n株式会社しっとる（Keiro）`
   );
 }
 
@@ -96,6 +113,7 @@ function receiptText(tenant, row) {
  */
 function setCourse(db, tenantId, course, now = Date.now()) {
   db.prepare('UPDATE tenants SET course = ?, trial_ends_at = COALESCE(trial_ends_at, ?), updated_at = ? WHERE id = ?').run(course, now, now, tenantId);
+  if (course === 'light') db.prepare("UPDATE tenants SET plan = 'light' WHERE id = ?").run(tenantId);
 }
 
 module.exports = { TERMS_VERSION, COURSES, isCourse, summaryFor, publicInfo, setCourse, termsHash, latest, record, needsAcceptance, receiptText };

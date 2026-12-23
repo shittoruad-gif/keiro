@@ -4,13 +4,13 @@
 // 文面は src/terms.js が元。ここには書かない。
 window.KeiroTerms = {
   async mount({ courses, summary, onChange }) {
-    const res = await fetch('/auth/terms-summary');
+    const wanted = new URLSearchParams(location.search).get('course');
+    const res = await fetch('/auth/terms-summary' + (wanted ? '?course=' + encodeURIComponent(wanted) : ''));
     if (!res.ok) throw new Error('読み込めませんでした');
     const info = await res.json();
-    const state = { version: info.version, course: null };
-    const wanted = new URLSearchParams(location.search).get('course');
+    const state = { version: info.version, course: null, doc: null };
     const show = (c) => {
-      state.course = c.key;
+      state.course = c.key; state.doc = c.doc;
       summary.textContent = '';
       for (const s of c.summary) { const li = document.createElement('li'); li.textContent = s; summary.appendChild(li); }
       if (onChange) onChange(state);
