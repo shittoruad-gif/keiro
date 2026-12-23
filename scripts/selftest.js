@@ -2087,7 +2087,7 @@ await check('ops: 報告用LINEは未設定なら無効・合言葉で送り先�
   assert.strictEqual(bad.ok, false, '送れなければfalseを返す（呼び出し側は止めない）');
   cfg.opsLine.channelId = prev.id; cfg.opsLine.channelSecret = prev.sec; cfg.opsLine.token = prev.tok; cfg.opsLine.to = prev.to;
 });
-await check('お店とのLINE: 修正依頼は月の何件目かを添えて受ける（月1回まとめのお約束）', async () => {
+await check('お店とのLINE: 修正依頼は月の何件目かを添えて受ける（月3回まで無料）', async () => {
   const cc = require('../src/clientchat');
   const db = freshDb();
   const t = db.prepare('SELECT * FROM tenants WHERE id=?').get(TENANT);
@@ -2100,12 +2100,16 @@ await check('お店とのLINE: 修正依頼は月の何件目かを添えて受�
   assert.ok(ops[0].includes('【修正依頼】') && ops[0].includes('今月1件目'), '運営へ件数つきで回る');
 
   const r2 = await cc.handleInbound(db, t, '営業時間も直してください', opt);
-  assert.ok(r2.replyText.includes('今月2回目') && r2.replyText.includes('お見積り'), '2件目は見積りと伝える');
+  assert.ok(r2.replyText.includes('今月2回目') && r2.replyText.includes('追加の費用はかかりません'), '2件目も無料と伝える');
+  const r3rd = await cc.handleInbound(db, t, '写真も変えてください', opt);
+  assert.ok(r3rd.replyText.includes('今月3回目') && r3rd.replyText.includes('追加の費用はかかりません'), '3件目も無料と伝える');
+  const r4th = await cc.handleInbound(db, t, '電話番号も直してください', opt);
+  assert.ok(r4th.replyText.includes('今月4回目') && r4th.replyText.includes('無料の3回を超えて') && r4th.replyText.includes('お見積り'), '4件目は見積りと伝える');
 
   // 月が変わればまた1件目から
   const r3 = await cc.handleInbound(db, t, '来月分です', { ...opt, now: Date.parse('2026-10-01T10:00:00+09:00') });
   assert.ok(r3.replyText.includes('今月1回目'), '月が変われば1件目に戻る');
-  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM change_requests WHERE tenant_id=?').get(TENANT).n, 3, '3件とも記録される');
+  assert.strictEqual(db.prepare('SELECT COUNT(*) n FROM change_requests WHERE tenant_id=?').get(TENANT).n, 5, 'すべて記録される');
 });
 
 await check('お店とのLINE: 「終売 〇〇」でその商品を紹介するステップの通を飛ばし、「再開」で戻す', async () => {

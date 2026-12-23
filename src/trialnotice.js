@@ -14,12 +14,12 @@ function noticeText(tenant, trialEndsAt) {
     `${tenant.name || 'ご担当者'} 様\n\n` +
     `いつもKeiroをご利用いただきありがとうございます。\n` +
     `本システム（Keiro）の無料利用期間が ${dateStr} に終了します。\n\n` +
-    `終了日の翌日より、ご選択のプランでの有償の継続利用へ自動的に移行し、月額利用料が発生します。\n` +
+    `終了日の翌日より、ご登録のカードで有償の継続利用へ自動的に移行し、月額利用料が発生します。\n` +
     (tenant.plan === 'light'
       ? `　・ライトプラン：月額 4,980円（税込）\n\n`
-      : `　・プロプラン：月額 9,800円（税込）\n\n`) +
+      : `　・月額 9,800円（税込・1店舗あたり）\n\n`) +
     `継続をご希望でない場合は、無料利用期間内にダッシュボードまたはご連絡（LINE・メール）にて解約手続きをお願いします。\n` +
-    `解約後も、作成した公式LINEアカウントはそのまま乙のものとしてご利用いただけます。\n\n` +
+    `解約後も、作成した公式LINEアカウントはそのままお客様のものとしてご利用いただけます。\n\n` +
     `ダッシュボード：${config.baseUrl}/app\n\n` +
     `──────────\n` +
     `株式会社しっとる（Keiro）`
@@ -42,6 +42,7 @@ async function processTrialNotices(db, opts = {}) {
   for (const t of tenants) {
     const st = billing.subscriptionState(db, t);
     if (st.subscription && st.subscription.status === 'active') continue; // 既に有償契約
+    if (st.subscription && st.subscription.status === 'canceled') continue; // 解約済み（月額は始まらない）
     if (!st.inTrial) continue;                                            // トライアル外
     const remain = st.trialEndsAt - now;
     if (remain > before || remain <= 0) continue;                         // 満了7日前〜満了前のみ

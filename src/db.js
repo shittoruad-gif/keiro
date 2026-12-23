@@ -32,6 +32,19 @@ CREATE TABLE IF NOT EXISTS tenants (
   updated_at    INTEGER
 );
 
+-- 利用規約への同意の記録（契約書の代わり。消さない・書き換えない）
+CREATE TABLE IF NOT EXISTS terms_acceptances (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  tenant_id   TEXT NOT NULL,
+  email       TEXT NOT NULL,
+  version     TEXT NOT NULL,
+  doc_sha256  TEXT NOT NULL,
+  source      TEXT NOT NULL,          -- signup / app
+  course      TEXT NOT NULL,          -- keiro / build（申し込みの種類）
+  accepted_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_terms_acceptances_tenant ON terms_acceptances(tenant_id, accepted_at);
+
 CREATE TABLE IF NOT EXISTS plans (
   id         TEXT PRIMARY KEY,
   name       TEXT NOT NULL,
@@ -619,6 +632,12 @@ function migrate(db) {
   addCol('tenants', 'trial_ends_at', 'trial_ends_at INTEGER');
   // 適用済みアクセスコード（パスコード）とその適用時刻
   addCol('tenants', 'code_redeemed', 'code_redeemed TEXT');
+  // 申し込みの種類（keiro=最初から月額 / build=LINE構築＋30日無料）。前からのお客様は NULL のまま
+  addCol('tenants', 'course', 'course TEXT');
+  // 解約の自動処理（src/cancel.js）
+  addCol('tenants', 'cancel_pending_at', 'cancel_pending_at INTEGER');
+  addCol('tenants', 'cancel_alert_at', 'cancel_alert_at INTEGER');
+  addCol('tenants', 'paid_until', 'paid_until INTEGER');
   addCol('tenants', 'code_redeemed_at', 'code_redeemed_at INTEGER');
   // 運営の手動停止フラグ。決済Webhookのstatus同期で勝手に解除させないための保持（規約違反対応等）。
   addCol('tenants', 'manual_hold', 'manual_hold INTEGER DEFAULT 0');

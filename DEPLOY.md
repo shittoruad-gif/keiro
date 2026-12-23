@@ -114,6 +114,8 @@ VPS の既存 cron（毎日3:00にDBバックアップ）に倣い、コンテ�
    - `UNIVAPAY_LINK_URL_LIGHT`（ライト・初回14日後課金） / `UNIVAPAY_LINK_URL_LIGHT_NOW`（ライト・当日課金）
    - `UNIVAPAY_LINK_URL_PRO`（プロ・初回14日後課金） / `UNIVAPAY_LINK_URL_PRO_NOW`（プロ・当日課金）
    - `UNIVAPAY_LINK_URL_PRO_30D`（プロ・初回30日後課金。パスコード適用のLINE構築客用）
+   - `UNIVAPAY_LINK_URL_BUILD`（「LINE構築を頼む」用。初回16,500円・30日後から月9,800円。2026-12-23 作成 = https://univa.cc/4Lvf1v ）
+   - `TERMS_REQUIRED_FROM`（この日時より後に登録した店舗に、利用規約への同意を求める）
    - 繰り延べリンクはトライアル中の先行カード登録用、当日課金リンクはトライアル失効後の申込用に自動出し分け。
 3. **Webhook**: UnivaPay管理画面 →**左メニュー「ウェブフック」**（店舗設定の中ではない）→ウェブフック追加:
    - URL: `https://<ドメイン>/webhook/univapay`、利用店舗を指定、トリガー全チェック。

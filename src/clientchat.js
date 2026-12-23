@@ -23,7 +23,7 @@ const { newId } = require('./sign');
 /** 「この文面で送ってよい」というお返事とみなす言葉。ゆらぎを広めに拾う。 */
 const APPROVE_WORDS = ['送信ok', '送信OK', 'ok', 'OK', 'おk', '了解', 'これでお願いします', 'お願いします', '承認', '送ってください', 'いいです', '大丈夫です'];
 
-/** 「2026-09」。修正依頼の月1回まとめの判定に使う（JSTの月替わり）。 */
+/** 「2026-09」。修正依頼の月の無料回数の判定に使う（JSTの月替わり）。 */
 function monthKey(now) {
   const jst = new Date(now + 9 * 3600 * 1000);
   return `${jst.getUTCFullYear()}-${String(jst.getUTCMonth() + 1).padStart(2, '0')}`;
@@ -88,21 +88,48 @@ function recordChangeRequest(db, tenantId, text, now) {
   return { id, seq, monthKey: mk };
 }
 
-/** 修正のご依頼へのお返事。月1回まとめのお約束を、その場で分かるようにする。 */
-function buildChangeReply(tenant, seq) {
+/** 1店舗あたり、月に無料で直す回数（利用規約 第4条の2。2026-12-23 三上様）。 */
+const FREE_CHANGES_PER_MONTH = 3;
+
+/**
+ * 修正が有料の店舗か（2026-12-23 三上様「LINE構築のみであれば、修正費は別」）。
+ * 「LINE構築を頼む」の方は、月額9,800円のお支払いが始まるまで（30日無料の間・解約後も）有料。
+ */
+function changesArePaid(db, tenant) {
+  if (tenant.course !== 'build') return false;
+  const sub = require('./billing').latestSubscription(db, tenant.id);
+  return !(sub && sub.status === 'active');
+}
+
+/** 今月の無料枠で何件目か。「LINE構築を頼む」の方は、月額が始まる前の有料のご依頼を数えない。 */
+function freeSeq(db, tenant, rec) {
+  if (tenant.course !== 'build') return rec.seq;
+  const first = db.prepare('SELECT MIN(created_at) t FROM payments WHERE tenant_id = ?').get(tenant.id).t || 0;
+  return db.prepare('SELECT COUNT(*) n FROM change_requests WHERE tenant_id = ? AND month_key = ? AND created_at >= ?').get(tenant.id, rec.monthKey, first).n;
+}
+
+/** 修正のご依頼へのお返事。月3回までのお約束を、その場で分かるようにする。 */
+function buildChangeReply(tenant, seq, paid = false) {
   const head = `${tenant.name || 'ご担当者'} 様\n\nご依頼を承りました。`;
-  if (seq <= 1) {
+  if (paid) {
     return (
       `${head}\n\n`
-      + `今月1回目のご依頼です。プロプランに含まれますので、追加の費用はかかりません。\n`
+      + `LINE構築のご契約では、納品後の修正は有料です。先にお見積りをお送りし、ご承諾をいただいてから始めます。\n`
+      + `※ 月額9,800円のお支払いが始まったあとは、月${FREE_CHANGES_PER_MONTH}回まで無料になります。`
+    );
+  }
+  if (seq <= FREE_CHANGES_PER_MONTH) {
+    return (
+      `${head}\n\n`
+      + `今月${seq}回目のご依頼です。月${FREE_CHANGES_PER_MONTH}回まで無料ですので、追加の費用はかかりません。\n`
       + `内容を確認して、担当からご連絡いたします。\n\n`
-      + `※ 同じ月に別の日にもう一度ご依頼いただくと、2回目以降は別途お見積りとなります。`
+      + `※ 同じ月の${FREE_CHANGES_PER_MONTH + 1}回目からは、別途お見積りとなります。`
       + `思いつかれた分は、まとめてこのままお書き足しください。`
     );
   }
   return (
     `${head}\n\n`
-    + `今月${seq}回目のご依頼です。1回目とは別の日のご依頼になりますので、`
+    + `今月${seq}回目のご依頼です。無料の${FREE_CHANGES_PER_MONTH}回を超えていますので、`
     + `恐れ入りますが別途お見積りをお送りしてから着手いたします。\n`
     + `お急ぎでなければ、来月分としてまとめることもできます。どちらがよいか担当からご相談いたします。`
   );
@@ -221,20 +248,22 @@ async function handleInbound(db, tenant, text, opts = {}) {
     // 承認待ちが無いのに「OK」だけ届いた場合は、ご用件として扱う（宙に浮かせない）
   }
 
-  // 専用の公式LINEでは、ふつうの書き込みをいきなり修正依頼に数えない（月1回の約束があるため、先に確かめる）。
+  // 専用の公式LINEでは、ふつうの書き込みをいきなり修正依頼に数えない（月3回までの約束があるため、先に確かめる）。
   if (opts.confirmChange) return { kind: 'needs_confirm' };
 
   const rec = recordChangeRequest(db, tenant.id, text, now);
+  const paid = changesArePaid(db, tenant);
+  const seq = paid ? rec.seq : freeSeq(db, tenant, rec);
   await notifyOps(
     `【修正依頼】${tenant.name || tenant.id}（今月${rec.seq}件目）\n\n`
     + `${String(text || '').slice(0, 600)}\n\n`
-    + (rec.seq <= 1 ? 'プロプランに含まれる範囲です。' : '2回目以降のため、お見積りが必要です。')
+    + (paid ? 'LINE構築のご契約（月額の開始前）のため有料です。お見積りが必要です。' : seq <= FREE_CHANGES_PER_MONTH ? `無料の範囲です（月${FREE_CHANGES_PER_MONTH}回まで）。` : '無料の回数を超えているため、お見積りが必要です。')
   ).catch(() => {});
   logger.info('client change request', { tenant_id: tenant.id, seq: rec.seq });
-  return { kind: 'change_request', replyText: buildChangeReply(tenant, rec.seq), seq: rec.seq };
+  return { kind: 'change_request', replyText: buildChangeReply(tenant, seq, paid), seq: rec.seq };
 }
 
 module.exports = {
-  handleInbound, handleProductCommand, handleInboundImage, isApproval, monthKey, recordChangeRequest, buildChangeReply,
+  handleInbound, handleProductCommand, handleInboundImage, isApproval, monthKey, recordChangeRequest, buildChangeReply, changesArePaid,
   pendingBroadcast, approveBroadcast, markApprovalSent, buildApprovalRequest, APPROVE_WORDS,
 };

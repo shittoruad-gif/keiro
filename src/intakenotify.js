@@ -23,12 +23,13 @@ function configured() {
 }
 
 /** 通知の本文行（テストしやすいよう分けておく）。パスワードは絶対に入れない。 */
-function buildLines({ name, email, codeApplied, codeError }) {
+function buildLines({ name, email, course, codeApplied, codeError }) {
   const lines = [
     `院名: ${String(name || '（未入力）').slice(0, 60)}`,
     `メール: ${String(email || '').slice(0, 80)}`,
   ];
-  if (codeApplied) lines.push('パスコード: 適用済み（公式LINE構築のお客様の可能性）');
+  if (course) lines.push(`お申し込み: ${course}`);
+  if (codeApplied) lines.push('パスコード: 適用済み');
   else if (codeError) lines.push(`パスコード: 入力あり・適用できず（${String(codeError).slice(0, 40)}）`);
   lines.push('管理画面で登録内容をご確認ください。');
   return lines;

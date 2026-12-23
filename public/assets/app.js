@@ -85,7 +85,7 @@ function hasFeature(k) { return !!(ME && ME.limits && ME.limits[k]); }
 // ライトプランのとき、プロ限定セクションにバナーを出して操作を無効化する
 function applyPlanLocks() {
   if (!ME || !ME.limits || ME.limits.key !== 'light') return;
-  const banner = () => el('div', { class: 'banner trial', style: 'margin:8px 0 14px', text: 'プロプラン限定機能です。画面はご覧いただけますが、ご利用にはプロプランへの変更が必要です（変更は運営までご連絡ください）。' });
+  const banner = () => el('div', { class: 'banner trial', style: 'margin:8px 0 14px', text: '旧料金（月4,980円）では使えない機能です。画面はご覧いただけます。ご利用には月9,800円への変更が必要です（変更は運営までご連絡ください）。' });
   const lock = (id) => {
     const s = document.getElementById(id);
     if (!s) return;
@@ -102,7 +102,7 @@ function applyPlanLocks() {
   if (!hasFeature('csvExport')) { const b = document.getElementById('frd-csv'); if (b) b.disabled = true; }
   if (!hasFeature('richmenuByTag')) {
     const inp = document.querySelector('#rm-form [name=audience_tag]');
-    if (inp) { inp.disabled = true; inp.setAttribute('placeholder', 'プロプラン限定'); }
+    if (inp) { inp.disabled = true; inp.setAttribute('placeholder', '旧料金では使えません'); }
   }
 }
 
@@ -142,6 +142,41 @@ async function loadMe() {
   ME = me;
   document.getElementById('who').textContent = me.name || me.email;
   loadStores().catch(() => {});
+  if (me.terms_required) showTermsGate().catch((e) => alert('利用規約の画面を開けませんでした。画面を読み込み直してください: ' + e.message));
+}
+
+// ---- 利用規約の同意（招待・店舗追加で作られた店舗の初回だけ） ----
+async function showTermsGate() {
+  const overlay = el('div', { id: 'terms-gate', style: 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:3000;display:flex;align-items:center;justify-content:center;padding:16px' });
+  const box = el('div', { role: 'dialog', 'aria-modal': 'true', style: 'background:#fff;border-radius:14px;padding:24px;max-width:460px;width:100%;max-height:90vh;overflow:auto' });
+  box.appendChild(el('h2', { text: 'ご利用の前に', style: 'margin:0 0 10px;font-size:18px' }));
+  const courses = el('div', { class: 'courses' });
+  const ul = el('ul');
+  const sum = el('div', { class: 'terms-box' });
+  sum.append(el('b', { text: 'お支払いと解約について' }), ul);
+  box.append(courses, sum);
+  const label = el('label', { class: 'agree' });
+  const check = el('input', { type: 'checkbox' });
+  const span = el('span');
+  span.append('上の内容と、', el('a', { href: '/terms', target: '_blank', rel: 'noopener', text: '利用規約' }), '・', el('a', { href: '/privacy', target: '_blank', rel: 'noopener', text: 'プライバシーポリシー' }), 'に同意します');
+  label.append(check, span); box.appendChild(label);
+  const btn = el('button', { type: 'button', text: '同意してはじめる', style: 'width:100%' });
+  btn.disabled = true;
+  let t = null;
+  const sync = () => { btn.disabled = !(check.checked && t && t.course); };
+  check.addEventListener('change', sync);
+  t = await KeiroTerms.mount({ courses, summary: ul, onChange: (st) => { t = st; sync(); } });
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      await api('/terms/accept', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agree: true, terms_version: t.version, course: t.course }) });
+      ME.terms_required = false;
+      overlay.remove();
+      document.dispatchEvent(new Event('terms-accepted'));
+      loadBilling().catch(() => {});
+    } catch (e) { btn.disabled = false; alert('エラー: ' + e.message); }
+  });
+  box.appendChild(btn); overlay.appendChild(box); document.body.appendChild(overlay);
 }
 
 // ---- マルチ店舗: ヘッダーの店舗切替（2店舗目以降のアップセル導線を兼ねる） ----
@@ -161,7 +196,7 @@ async function loadStores() {
   if (who) who.style.display = 'none'; // スイッチャに店名が出るため重複表示を隠す
   sel.onchange = async () => {
     if (sel.value === '__add') {
-      const name = prompt('新しい店舗の名前を入力してください（例: ◯◯整体院 △△店）\n\n※店舗ごとに別のLINE公式アカウントを接続し、料金プランも店舗ごとの契約になります。');
+      const name = prompt('新しい店舗の名前を入力してください（例: ◯◯整体院 △△店）\n\n※店舗ごとに別のLINE公式アカウントを接続し、料金も店舗ごとの契約になります（月額9,800円・最低6か月）。');
       if (!name || !name.trim()) { await loadStores(); return; }
       try {
         const r = await api('/stores', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.trim() }) });
@@ -184,8 +219,21 @@ async function loadBilling() {
   BILLING = b;
   const box = document.getElementById('billing-banner');
   box.textContent = '';
-  const planName = (b.plan && b.plan.name) ? b.plan.name : 'プロプラン';
-  if (b.status === 'active') {
+  const planName = (b.plan && b.plan.name) ? b.plan.name : 'Keiro';
+  if (b.cancel_pending) {
+    const undo = el('button', { class: 'btn', type: 'button', text: '解約を取り消す' });
+    undo.addEventListener('click', async () => {
+      try { await api('/cancel-withdraw', { method: 'POST' }); } catch (e) { alert(e.message || '取り消せませんでした'); }
+      await loadBilling();
+    });
+    box.appendChild(el('div', { class: 'banner trial' }, [
+      el('span', { text: b.cancel_remaining ? `解約を受け付けています。あと${b.cancel_remaining}回のお支払いのあとに自動で終わります。 ` : '解約の手続き中です。完了したらメールでお知らせします。 ' }), undo,
+    ]));
+  } else if (b.course && b.canceled && b.active) {
+    const wrap = el('div', { class: 'banner trial' }, [el('span', { text: `解約済みです。${fmtDate(Math.max(b.paid_until || 0, b.in_trial ? b.trial_ends_at : 0))}までお使いいただけます。今後のお支払いはありません。 ` })]);
+    wrap.appendChild(subscribeButton(b));
+    box.appendChild(wrap);
+  } else if (b.status === 'active') {
     box.appendChild(el('div', { class: 'banner ok', text: `ご契約中（${planName} ${fmtYen(b.plan.amount)}/月）` }));
   } else if (b.in_trial && b.permanent) {
     box.appendChild(el('div', { class: 'banner ok', text: `✓ 永年無料プラン（${planName}）でご利用中です。お支払い方法のご登録は不要です。` }));
@@ -210,19 +258,23 @@ async function loadBilling() {
     }
   } else {
     const wrap = el('div', { class: 'banner warn bill-everywhere' }, [
-      el('span', { text: 'トライアル終了、または未契約のため計測が停止しています。お申し込みで再開します。' }),
+      el('span', { text: b.course && b.first_payment
+        ? (b.course === 'build'
+          ? 'お支払いの手続きがまだです。初回16,500円（税込）のお支払いで、Keiroを30日間無料で使えます。31日目から月額9,800円が自動で始まります。'
+          : 'お支払いの手続きがまだです。最初の月額9,800円（税込）のお支払いで、計測と配信が始まります。')
+        : 'ご契約がないため計測が停止しています。お申し込みで再開します。' }),
     ]);
     wrap.appendChild(subscribeButton(b));
     box.appendChild(wrap);
   }
   // パスコード導線: プロプランを30日間無料で開始（未適用のときだけ促す）
-  if (!b.code_redeemed) box.appendChild(redeemBox());
+  if (!b.code_redeemed && !b.card_registered) box.appendChild(redeemBox());
 }
 
 function redeemBox() {
   const input = el('input', { type: 'text', placeholder: 'パスコード（例: KEIRO-XXXX-XXXX）',
     style: 'flex:1;min-width:200px;padding:9px 11px;border:1px solid #cfe0da;border-radius:8px;font-size:14px' });
-  const btn = el('button', { class: 'btn accent', type: 'button', text: 'プロプランを30日間無料で始める' });
+  const btn = el('button', { class: 'btn accent', type: 'button', text: 'パスコードを使う' });
   const msg = el('div', { style: 'margin-top:8px;font-size:13px' });
   btn.addEventListener('click', async () => {
     const code = input.value.trim();
@@ -239,8 +291,8 @@ function redeemBox() {
     }
   });
   return el('details', { class: 'bill-card bill-code' }, [
-    el('summary', { text: '公式LINE制作をお申し込みの方へ（パスコードを入れる）' }),
-    el('div', { class: 'bill-text', text: 'お渡ししたパスコードを入力すると、プロプラン（月9,800円・税込）を30日間無料で開始できます。無料期間内はいつでも無償で解除できます。' }),
+    el('summary', { text: 'パスコードをお持ちの方' }),
+    el('div', { class: 'bill-text', text: 'お渡ししたパスコードを入力すると、無料期間が付きます。' }),
     el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, [input, btn]),
     msg,
   ]);
@@ -248,7 +300,7 @@ function redeemBox() {
 
 function subscribeButton(b) {
   const wrap = el('div', { style: 'display:flex;flex-direction:column;gap:4px' });
-  const btn = el('button', { class: 'btn accent', type: 'button', text: `申し込む（${fmtYen(b.plan.amount)}/月）` });
+  const btn = el('button', { class: 'btn accent', type: 'button', text: b.course === 'build' && b.first_payment ? '初回16,500円のお支払いへ進む' : `申し込む（${fmtYen(b.plan.amount)}/月）` });
   btn.addEventListener('click', () => startSubscribe(b));
   wrap.appendChild(btn);
   if (b.univapay && b.univapay.checkout_enabled) {
@@ -267,6 +319,31 @@ function startSubscribe(b) {
     return;
   }
   window.open(b.univapay.link_url, '_blank', 'noopener');
+}
+
+// 新規登録の直後に出す「次はお支払い」の画面。閉じたら resolve する（支払いが済んでいる・要らない方には出さない）
+async function showPayGate() {
+  const b = await api('/billing/status');
+  history.replaceState(null, '', location.pathname + location.hash);
+  if (!b.course || !b.first_payment || b.active || !b.univapay || !b.univapay.checkout_enabled || !b.univapay.link_url) return;
+  await new Promise((resolve) => {
+    const overlay = el('div', { id: 'pay-gate', style: 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:3000;display:flex;align-items:center;justify-content:center;padding:16px' });
+    const box = el('div', { role: 'dialog', 'aria-modal': 'true', style: 'background:#fff;border-radius:14px;padding:24px;max-width:460px;width:100%;max-height:90vh;overflow:auto' });
+    const close = () => { overlay.remove(); loadBilling().catch(() => {}); resolve(); };
+    const go = el('button', { type: 'button', text: b.course === 'build' ? '初回16,500円のお支払いへ進む' : '最初の月額9,800円のお支払いへ進む', style: 'width:100%' });
+    const later = el('button', { type: 'button', class: 'ghost', text: 'あとで支払う', style: 'width:100%;margin-top:8px' });
+    const note = el('p', { style: 'margin:12px 0 0;font-size:13px', text: '' });
+    go.addEventListener('click', () => { startSubscribe(b); note.textContent = 'お支払いの画面を別のタブで開きました。お支払いが済んだら、この画面を閉じてください。'; later.textContent = '閉じる'; });
+    later.addEventListener('click', close);
+    box.append(
+      el('h2', { text: '登録できました。次はお支払いです', style: 'margin:0 0 10px;font-size:18px' }),
+      el('p', { style: 'margin:0 0 10px;font-size:14px', text: b.course === 'build'
+        ? 'お支払いの日から30日間、Keiroを無料で使えます。31日目から月額9,800円（税込）が自動で始まります。'
+        : 'お支払いが済むと、計測と配信が始まります。以後、毎月自動でお支払いが続きます（最低6か月）。' }),
+      el('p', { style: 'margin:0 0 14px;font-size:14px', text: `お支払いの画面では、登録と同じメールアドレス（${(ME && ME.email) || ''}）を入れてください。違うアドレスだと、お支払いを確認できません。` }),
+      go, later, note);
+    overlay.appendChild(box); document.body.appendChild(overlay);
+  });
 }
 
 async function loadStats() {
@@ -586,7 +663,7 @@ async function loadFriends() {
         .then(() => loadFriends()).catch((e) => alert('エラー: ' + e.message));
     });
     const remBtn = el('button', { class: 'ghost', type: 'button', text: 'リマインダ', style: 'font-size:12px;margin-left:4px' });
-    if (!hasFeature('reminders')) { remBtn.disabled = true; remBtn.setAttribute('title', 'プロプラン限定'); }
+    if (!hasFeature('reminders')) { remBtn.disabled = true; remBtn.setAttribute('title', '旧料金では使えません'); }
     remBtn.addEventListener('click', () => openRemModal(f));
     actTd.appendChild(msgBtn); actTd.appendChild(stampBtn); actTd.appendChild(tkBtn); actTd.appendChild(tagBtn); actTd.appendChild(memoBtn); actTd.appendChild(remBtn);
     tr.appendChild(actTd);
@@ -1529,7 +1606,7 @@ async function loadAnalytics() {
       const elx = document.getElementById(id); if (elx) elx.textContent = '—';
     }
     const noteEl = document.getElementById('ana-blockrate-note');
-    if (noteEl) { noteEl.textContent = 'この一覧はプロプランでご利用いただけます'; noteEl.style.color = '#8a958f'; }
+    if (noteEl) { noteEl.textContent = 'この一覧は旧料金ではご利用いただけません'; noteEl.style.color = '#8a958f'; }
     console.warn('analytics summary (pro only)', e && e.message);
   }
 
@@ -2535,7 +2612,7 @@ async function loadInbox() {
   if (!list) return;
   if (!hasFeature('inbox')) {
     list.textContent = '';
-    list.appendChild(el('p', { style: 'font-size:13px;color:#888;padding:8px', text: 'プロプランでご利用いただけます。' }));
+    list.appendChild(el('p', { style: 'font-size:13px;color:#888;padding:8px', text: '旧料金ではご利用いただけません。' }));
     return;
   }
   let data;
@@ -2645,7 +2722,7 @@ async function loadReminders() {
   if (!body) return;
   if (!hasFeature('reminders')) {
     body.textContent = '';
-    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '5', text: 'プロプランでご利用いただけます' })]));
+    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '5', text: '旧料金ではご利用いただけません' })]));
     return;
   }
   try { REM_LIST = await api('/reminders'); }
@@ -2823,7 +2900,7 @@ async function loadForms() {
   if (!body) return;
   if (!hasFeature('forms')) {
     body.textContent = '';
-    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '5', text: 'プロプランでご利用いただけます' })]));
+    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '5', text: '旧料金ではご利用いただけません' })]));
     return;
   }
   let rows;
@@ -2935,7 +3012,7 @@ async function loadTrackedUrls() {
   if (!body) return;
   if (!hasFeature('roiDashboard')) {
     body.textContent = '';
-    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '6', text: 'プロプランでご利用いただけます' })]));
+    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '6', text: '旧料金ではご利用いただけません' })]));
     return;
   }
   let rows;
@@ -3030,7 +3107,7 @@ async function loadRoi() {
   if (!body) return;
   if (!hasFeature('roiDashboard')) {
     body.textContent = '';
-    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '6', text: 'プロプランでご利用いただけます' })]));
+    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '6', text: '旧料金ではご利用いただけません' })]));
     return;
   }
   let rows, costs;
@@ -3539,11 +3616,18 @@ function initCancelRequest() {
   if (!link) return;
   link.addEventListener('click', async (ev) => {
     ev.preventDefault();
-    const reason = prompt('解約をご希望とのこと、承知しました。\nよろしければ理由をお聞かせください（空欄のままでも送信できます）。\n\n送信後、担当者から手続きのご案内をお送りします。');
+    let b;
+    try { b = await api('/billing/status'); } catch (e) { alert('ご契約の内容を確かめられませんでした。時間をおいてもう一度お試しください。'); return; }
+    if (b.cancel_pending) { alert('解約はすでに受け付けています。'); return; }
+    const guide = !b.course ? '送信後、担当者から手続きのご案内をお送りします。'
+      : b.cancel_remaining ? `最低ご利用期間（6か月）があるため、あと${b.cancel_remaining}回のお支払いのあとに自動で終わります。`
+      : '送信すると、今後の月額のお支払いが止まります。';
+    const reason = prompt('解約をご希望とのこと、承知しました。\n'+ guide + '\n\nよろしければ理由をお聞かせください（空欄のままでも送信できます）。');
     if (reason === null) return; // キャンセル
     try {
-      await api('/cancel-request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) });
-      alert('解約のお申し出を受け付けました。\n担当者からのご案内を「質問・サポート」欄とメールにお送りします。');
+      const r = await api('/cancel-request', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason }) });
+      alert(r.message || '解約のお申し出を受け付けました。\n担当者からのご案内を「質問・サポート」欄とメールにお送りします。');
+      loadBilling().catch(() => {});
       if (typeof loadSupport === 'function') loadSupport();
     } catch (e) { alert(e.message || '送信に失敗しました'); }
   });
@@ -3789,8 +3873,11 @@ function endTour(markDone) {
   // 使い方ツアー: ヘッダーからいつでも再表示。初回ログイン時は自動で開始
   const tourBtn = document.getElementById('tour-start');
   if (tourBtn) tourBtn.addEventListener('click', () => startTour());
+  if (new URLSearchParams(location.search).get('pay') === '1') await showPayGate().catch((e) => console.warn('pay gate', e));
   if (ME && ME.role !== 'operator' && !ME.tutorial_seen_at) {
-    setTimeout(() => startTour(), 600); // 画面の描画が落ち着いてから
+    const tour = () => setTimeout(() => startTour(), 600);
+    if (ME.terms_required) document.addEventListener('terms-accepted', tour, { once: true });
+    else tour(); // 画面の描画が落ち着いてから
   }
 
   initTableScrollHints();

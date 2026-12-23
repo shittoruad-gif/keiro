@@ -117,6 +117,12 @@ const reaskTimer = setInterval(() => {
 }, 3600 * 1000);
 if (reaskTimer.unref) reaskTimer.unref();
 
+// 受け付け済みの解約を進める（毎時。最低6か月の方は6回目の支払いのあとに止める）
+const cancelTick = () => require('./cancel').processPending(db).catch((e) => logger.error('cancel job error', { err: String((e && e.message) || e) }));
+cancelTick();
+const cancelTimer = setInterval(cancelTick, 3600 * 1000);
+if (cancelTimer.unref) cancelTimer.unref();
+
 // データ保持（個人情報の自動削除）
 function retentionTick() {
   try { runRetention(db); }
