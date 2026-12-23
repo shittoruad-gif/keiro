@@ -1593,7 +1593,7 @@ ${body}
         if (!existing) {
           //   2026-12 からのお申し込み: LINE構築=30日 / 最初からKeiro=無料期間なし（当日から月額）
           const deferralDays = tenant.course === 'build' ? 30
-            : tenant.course === 'keiro' ? 0
+            : (tenant.course === 'keiro' || tenant.course === 'light') ? 0
             : (tenant.plan === 'pro' && tenant.code_redeemed) ? 30 : 14;
           const alignedEnd = Date.now() + deferralDays * 24 * 3600 * 1000;
           if ((tenant.trial_ends_at || 0) < alignedEnd) {
@@ -2055,7 +2055,7 @@ ${body}
     .then(() => mailer.sendMail({ to: tenant.email, subject: '【Keiro】利用規約への同意の控え', text: terms.receiptText(tenant, row) }))
     .catch((e) => logger.error('terms receipt mail error', { tenant_id: tenant.id, err: String((e && e.message) || e) }));
 
-  auth.get('/terms-summary', (req, res) => res.json(terms.publicInfo()));
+  auth.get('/terms-summary', (req, res) => res.json(terms.publicInfo(req.query.course)));
 
   auth.post('/signup', authLimiter, (req, res) => {
     const { email, password, name, agree, course, terms_version: seenVersion } = req.body || {};
@@ -2078,7 +2078,7 @@ ${body}
     // 登録時パスコード（任意）: LINE構築客はここで30日プロを即適用
     let code_applied = false, code_error = null;
     const code = String((req.body || {}).code || '').trim();
-    if (code) {
+    if (code && !terms.COURSES[course].hidden) { // 専用URLの申し込みにはパスコードを使わない
       const r = codes.redeemCode(db, t, code);
       if (r.ok) { code_applied = true; logger.info('signup code applied', { tenant_id: t.id, trial_days: r.trialDays }); }
       else code_error = r.error;
@@ -2219,7 +2219,7 @@ ${body}
     const limits = billing.planLimits(req.tenant);
     if (limits.maxLinks != null) {
       const n = db.prepare('SELECT COUNT(*) n FROM links WHERE tenant_id = ?').get(req.tenant.id).n;
-      if (n >= limits.maxLinks) return res.status(403).json({ error: `旧料金で作成できる計測リンクは${limits.maxLinks}本までです。月9,800円への変更をご検討ください。` });
+      if (n >= limits.maxLinks) return res.status(403).json({ error: `ライトで作成できる計測リンクは${limits.maxLinks}本までです。月9,800円への変更をご検討ください。` });
     }
     const id = newId('lnk');
     db.prepare(
@@ -2360,7 +2360,9 @@ ${body}
     const course = terms.isCourse(req.tenant.course) ? req.tenant.course : null;
     const firstPayment = !billing.latestSubscription(db, req.tenant.id);
     if (course) {
-      linkUrl = (course === 'build' && firstPayment) ? config.univapay.linkUrlBuild : config.univapay.linkUrlProNow;
+      linkUrl = (course === 'build' && firstPayment) ? config.univapay.linkUrlBuild
+        : (course === 'light' && pi.key === 'light') ? config.univapay.linkUrlLightNow
+        : config.univapay.linkUrlProNow;
     } else if (st.inTrial) {
       if (pi.key === 'light') linkUrl = config.univapay.linkUrlLight;
       else if (req.tenant.code_redeemed && config.univapay.linkUrlPro30) linkUrl = config.univapay.linkUrlPro30;
@@ -2547,7 +2549,7 @@ ${body}
       mailer.sendMail({
         to: config.operator.email,
         subject: `[Keiro] ⚠️ 解約申請: ${req.tenant.name || req.tenant.email}`,
-        text: `院: ${req.tenant.name || ''}（${req.tenant.email}）\nプラン: ${req.tenant.plan === 'light' ? '月4,980円（旧）' : '月9,800円'}\n理由: ${reason || '（記載なし）'}\n\n運営管理画面のサポート欄から連絡してください: ${config.baseUrl}/operator`,
+        text: `院: ${req.tenant.name || ''}（${req.tenant.email}）\nプラン: ${req.tenant.plan === 'light' ? 'ライト（月4,980円）' : '月9,800円'}\n理由: ${reason || '（記載なし）'}\n\n運営管理画面のサポート欄から連絡してください: ${config.baseUrl}/operator`,
       }).catch((e) => logger.error('cancel request mail error', { err: String((e && e.message) || e) }));
     }
     logger.info('cancel requested', { tenant_id: req.tenant.id });
@@ -2611,7 +2613,7 @@ ${body}
       mailer.sendMail({
         to: config.operator.email,
         subject: `[Keiro] サポート問い合わせ: ${req.tenant.name || req.tenant.email}`,
-        text: `院: ${req.tenant.name || ''}（${req.tenant.email}）\nプラン: ${req.tenant.plan === 'light' ? '月4,980円（旧）' : '月9,800円'}\n\n--- 直近の会話 ---\n${recent}\n\n返信は運営管理画面のサポート欄から: ${config.baseUrl}/operator`,
+        text: `院: ${req.tenant.name || ''}（${req.tenant.email}）\nプラン: ${req.tenant.plan === 'light' ? 'ライト（月4,980円）' : '月9,800円'}\n\n--- 直近の会話 ---\n${recent}\n\n返信は運営管理画面のサポート欄から: ${config.baseUrl}/operator`,
       }).catch((e) => logger.error('support escalate mail error', { err: String((e && e.message) || e) }));
     }
     logger.info('support escalated', { tenant_id: req.tenant.id });
@@ -2657,7 +2659,7 @@ ${body}
     const limits = billing.planLimits(req.tenant);
     if (limits.maxStepCampaigns != null) {
       const n = db.prepare('SELECT COUNT(*) n FROM step_campaigns WHERE tenant_id = ?').get(req.tenant.id).n;
-      if (n >= limits.maxStepCampaigns) return res.status(403).json({ error: `旧料金で作成できるステップ配信シナリオは${limits.maxStepCampaigns}件までです。月9,800円への変更をご検討ください。` });
+      if (n >= limits.maxStepCampaigns) return res.status(403).json({ error: `ライトで作成できるステップ配信シナリオは${limits.maxStepCampaigns}件までです。月9,800円への変更をご検討ください。` });
     }
     res.status(201).json(steps.createCampaign(db, req.tenant.id, { name: b.name, media: b.media, audienceTag: b.audience_tag, active: b.active }));
   });
@@ -2686,7 +2688,7 @@ ${body}
   // プロプラン限定機能（契約書 別紙「プラン別 機能一覧」）
   const requirePro = (feature) => (req, res, next) => {
     const limits = billing.planLimits(req.tenant);
-    if (!limits[feature]) return res.status(403).json({ error: 'この機能は旧料金（月4,980円）では使えません。変更は運営までご連絡ください。', pro_only: true });
+    if (!limits[feature]) return res.status(403).json({ error: 'この機能はライト（月4,980円）では使えません。変更は運営までご連絡ください。', pro_only: true });
     next();
   };
 
@@ -2937,7 +2939,7 @@ ${body}
     const imageBuffer = Buffer.from(m[2], 'base64');
     if (imageBuffer.length > 10 * 1024 * 1024) return res.status(400).json({ error: '画像が大きすぎます（10MB以下にしてください）' });
     if (b.audience_tag && !billing.planLimits(req.tenant).richmenuByTag) {
-      return res.status(403).json({ error: 'タグ別のリッチメニュー出し分けは旧料金（月4,980円）では使えません。', pro_only: true });
+      return res.status(403).json({ error: 'タグ別のリッチメニュー出し分けはライト（月4,980円）では使えません。', pro_only: true });
     }
     const r = await richmenu.createAndDeploy(db, req.tenant, {
       name: b.name, template: b.template, chatBarText: b.chat_bar_text, cells: b.cells,
@@ -3749,6 +3751,7 @@ ${body}
   // 配布用ドキュメント（推測不能なファイル名のPDF等）。ディレクトリ一覧は無効（express.static既定）。
   app.use('/docs', express.static(path.join(PUB, 'docs'), { maxAge: '1d' }));
   app.get('/terms', (req, res) => sendPage(res, 'legal/terms.html'));
+  app.get('/terms/light', (req, res) => sendPage(res, 'legal/terms-light.html'));
   app.get('/privacy', (req, res) => sendPage(res, 'legal/privacy.html'));
   app.get('/tokushoho', (req, res) => sendPage(res, 'legal/tokushoho.html'));
   app.get(['/app', '/app/*'], (req, res) => sendPage(res, 'app.html'));

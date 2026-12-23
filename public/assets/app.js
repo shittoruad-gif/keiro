@@ -85,7 +85,7 @@ function hasFeature(k) { return !!(ME && ME.limits && ME.limits[k]); }
 // ライトプランのとき、プロ限定セクションにバナーを出して操作を無効化する
 function applyPlanLocks() {
   if (!ME || !ME.limits || ME.limits.key !== 'light') return;
-  const banner = () => el('div', { class: 'banner trial', style: 'margin:8px 0 14px', text: '旧料金（月4,980円）では使えない機能です。画面はご覧いただけます。ご利用には月9,800円への変更が必要です（変更は運営までご連絡ください）。' });
+  const banner = () => el('div', { class: 'banner trial', style: 'margin:8px 0 14px', text: 'ライト（月4,980円）では使えない機能です。画面はご覧いただけます。ご利用には月9,800円への変更が必要です（変更は運営までご連絡ください）。' });
   const lock = (id) => {
     const s = document.getElementById(id);
     if (!s) return;
@@ -102,7 +102,7 @@ function applyPlanLocks() {
   if (!hasFeature('csvExport')) { const b = document.getElementById('frd-csv'); if (b) b.disabled = true; }
   if (!hasFeature('richmenuByTag')) {
     const inp = document.querySelector('#rm-form [name=audience_tag]');
-    if (inp) { inp.disabled = true; inp.setAttribute('placeholder', '旧料金では使えません'); }
+    if (inp) { inp.disabled = true; inp.setAttribute('placeholder', 'ライトでは使えません'); }
   }
 }
 
@@ -261,7 +261,7 @@ async function loadBilling() {
       el('span', { text: b.course && b.first_payment
         ? (b.course === 'build'
           ? 'お支払いの手続きがまだです。初回16,500円（税込）のお支払いで、Keiroを30日間無料で使えます。31日目から月額9,800円が自動で始まります。'
-          : 'お支払いの手続きがまだです。最初の月額9,800円（税込）のお支払いで、計測と配信が始まります。')
+          : `お支払いの手続きがまだです。最初の月額${fmtInt(b.plan.amount)}円（税込）のお支払いで、計測と配信が始まります。`)
         : 'ご契約がないため計測が停止しています。お申し込みで再開します。' }),
     ]);
     wrap.appendChild(subscribeButton(b));
@@ -330,7 +330,7 @@ async function showPayGate() {
     const overlay = el('div', { id: 'pay-gate', style: 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:3000;display:flex;align-items:center;justify-content:center;padding:16px' });
     const box = el('div', { role: 'dialog', 'aria-modal': 'true', style: 'background:#fff;border-radius:14px;padding:24px;max-width:460px;width:100%;max-height:90vh;overflow:auto' });
     const close = () => { overlay.remove(); loadBilling().catch(() => {}); resolve(); };
-    const go = el('button', { type: 'button', text: b.course === 'build' ? '初回16,500円のお支払いへ進む' : '最初の月額9,800円のお支払いへ進む', style: 'width:100%' });
+    const go = el('button', { type: 'button', text: b.course === 'build' ? '初回16,500円のお支払いへ進む' : `最初の月額${fmtInt(b.plan.amount)}円のお支払いへ進む`, style: 'width:100%' });
     const later = el('button', { type: 'button', class: 'ghost', text: 'あとで支払う', style: 'width:100%;margin-top:8px' });
     const note = el('p', { style: 'margin:12px 0 0;font-size:13px', text: '' });
     go.addEventListener('click', () => { startSubscribe(b); note.textContent = 'お支払いの画面を別のタブで開きました。お支払いが済んだら、この画面を閉じてください。'; later.textContent = '閉じる'; });
@@ -663,7 +663,7 @@ async function loadFriends() {
         .then(() => loadFriends()).catch((e) => alert('エラー: ' + e.message));
     });
     const remBtn = el('button', { class: 'ghost', type: 'button', text: 'リマインダ', style: 'font-size:12px;margin-left:4px' });
-    if (!hasFeature('reminders')) { remBtn.disabled = true; remBtn.setAttribute('title', '旧料金では使えません'); }
+    if (!hasFeature('reminders')) { remBtn.disabled = true; remBtn.setAttribute('title', 'ライトでは使えません'); }
     remBtn.addEventListener('click', () => openRemModal(f));
     actTd.appendChild(msgBtn); actTd.appendChild(stampBtn); actTd.appendChild(tkBtn); actTd.appendChild(tagBtn); actTd.appendChild(memoBtn); actTd.appendChild(remBtn);
     tr.appendChild(actTd);
@@ -1606,7 +1606,7 @@ async function loadAnalytics() {
       const elx = document.getElementById(id); if (elx) elx.textContent = '—';
     }
     const noteEl = document.getElementById('ana-blockrate-note');
-    if (noteEl) { noteEl.textContent = 'この一覧は旧料金ではご利用いただけません'; noteEl.style.color = '#8a958f'; }
+    if (noteEl) { noteEl.textContent = 'この一覧はライトではご利用いただけません'; noteEl.style.color = '#8a958f'; }
     console.warn('analytics summary (pro only)', e && e.message);
   }
 
@@ -2612,7 +2612,7 @@ async function loadInbox() {
   if (!list) return;
   if (!hasFeature('inbox')) {
     list.textContent = '';
-    list.appendChild(el('p', { style: 'font-size:13px;color:#888;padding:8px', text: '旧料金ではご利用いただけません。' }));
+    list.appendChild(el('p', { style: 'font-size:13px;color:#888;padding:8px', text: 'ライトではご利用いただけません。' }));
     return;
   }
   let data;
@@ -2722,7 +2722,7 @@ async function loadReminders() {
   if (!body) return;
   if (!hasFeature('reminders')) {
     body.textContent = '';
-    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '5', text: '旧料金ではご利用いただけません' })]));
+    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '5', text: 'ライトではご利用いただけません' })]));
     return;
   }
   try { REM_LIST = await api('/reminders'); }
@@ -2900,7 +2900,7 @@ async function loadForms() {
   if (!body) return;
   if (!hasFeature('forms')) {
     body.textContent = '';
-    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '5', text: '旧料金ではご利用いただけません' })]));
+    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '5', text: 'ライトではご利用いただけません' })]));
     return;
   }
   let rows;
@@ -3012,7 +3012,7 @@ async function loadTrackedUrls() {
   if (!body) return;
   if (!hasFeature('roiDashboard')) {
     body.textContent = '';
-    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '6', text: '旧料金ではご利用いただけません' })]));
+    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '6', text: 'ライトではご利用いただけません' })]));
     return;
   }
   let rows;
@@ -3107,7 +3107,7 @@ async function loadRoi() {
   if (!body) return;
   if (!hasFeature('roiDashboard')) {
     body.textContent = '';
-    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '6', text: '旧料金ではご利用いただけません' })]));
+    body.appendChild(el('tr', null, [el('td', { class: 'empty', colspan: '6', text: 'ライトではご利用いただけません' })]));
     return;
   }
   let rows, costs;

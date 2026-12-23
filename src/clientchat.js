@@ -96,6 +96,7 @@ const FREE_CHANGES_PER_MONTH = 3;
  * 「LINE構築を頼む」の方は、月額9,800円のお支払いが始まるまで（30日無料の間・解約後も）有料。
  */
 function changesArePaid(db, tenant) {
+  if (tenant.course === 'light' && tenant.plan === 'light') return true; // ライトは修正の費用を月額に含まない
   if (tenant.course !== 'build') return false;
   const sub = require('./billing').latestSubscription(db, tenant.id);
   return !(sub && sub.status === 'active');
@@ -111,6 +112,9 @@ function freeSeq(db, tenant, rec) {
 /** 修正のご依頼へのお返事。月3回までのお約束を、その場で分かるようにする。 */
 function buildChangeReply(tenant, seq, paid = false) {
   const head = `${tenant.name || 'ご担当者'} 様\n\nご依頼を承りました。`;
+  if (paid && tenant.course === 'light') {
+    return `${head}\n\nライトのご契約では、修正は有料です。先にお見積りをお送りし、ご承諾をいただいてから始めます。`;
+  }
   if (paid) {
     return (
       `${head}\n\n`

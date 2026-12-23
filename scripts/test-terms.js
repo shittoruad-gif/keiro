@@ -4,6 +4,7 @@ process.env.TERMS_REQUIRED_FROM = '2020-01-01';
 process.env.UNIVAPAY_WEBHOOK_SECRET = 'test-hook-secret';
 process.env.UNIVAPAY_LINK_URL_BUILD = 'https://example.test/build';
 process.env.UNIVAPAY_LINK_URL_PRO_NOW = 'https://example.test/now';
+process.env.UNIVAPAY_LINK_URL_LIGHT_NOW = 'https://example.test/light';
 const assert = require('assert');
 const mails = [];
 require('../src/mailer').sendMail = async (m) => { mails.push(m); return { ok: true }; };
@@ -145,6 +146,33 @@ const authmod = require('../src/auth');
   const add = await (await post('/api/stores', { name: '2店舗目' }, ck)).json();
   const st2 = db.prepare('SELECT * FROM tenants WHERE id = ?').get(add.id);
   assert.strictEqual(st2.course, 'keiro'); assert.ok(st2.trial_ends_at <= Date.now());
+
+  // ---- ライト（専用URLだけ）：当日から4,980円・最低6か月・修正は有料 ----
+  const inf = async (q) => (await (await fetch(base + '/auth/terms-summary' + q)).json()).courses.map((x) => x.key);
+  assert.deepStrictEqual(await inf(''), ['keiro', 'build'], '一般の画面にライトを出さない');
+  assert.deepStrictEqual(await inf('?course=build'), ['keiro', 'build']); assert.deepStrictEqual(await inf('?course=light'), ['light']);
+  assert.strictEqual((await fetch(base + '/terms/light')).status, 200);
+  assert.strictEqual((await post('/auth/signup', { email: 'l@test.example', password: 'pass12345', name: 'L', agree: true, course: 'light', terms_version: sum.version })).status, 201);
+  const lid = db.prepare('SELECT id FROM tenants WHERE email = ?').get('l@test.example').id;
+  assert.strictEqual(ten(lid).plan, 'light');
+  assert.strictEqual(terms.latest(db, lid).doc_sha256, terms.termsHash('light')); assert.notStrictEqual(terms.termsHash('light'), terms.termsHash('keiro'));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(mails.some((m) => m.to === 'l@test.example' && /4,980円/.test(m.text) && /terms\/light/.test(m.text) && !/9,800円/.test(m.text)), 'ライトの控え');
+  const lc = await login('l@test.example');
+  b = await bill(lc);
+  assert.strictEqual(b.active, false); assert.strictEqual(b.univapay.link_url, 'https://example.test/light'); assert.strictEqual(b.plan.amount, 4980);
+  const m2 = mails.length;
+  const lpay = (i) => hook({ event: 'charge_finished', data: { id: `chl${i}`, subscription_id: 's9', status: 'successful', charged_amount: 4980, metadata: { email: 'l@test.example' } } });
+  await hook({ event: 'subscription_payment', data: { id: 's9', status: 'current', amount: 4980, metadata: { email: 'l@test.example' } } });
+  await lpay(1);
+  b = await bill(lc);
+  assert.strictEqual(b.status, 'active'); assert.strictEqual(ten(lid).plan, 'light', '支払ってもライトのまま'); assert.strictEqual(b.cancel_remaining, 5);
+  assert.ok(!mails.slice(m2).some((m) => /新規受付を終了したライト/.test(m.subject)), '運営への食い違いの知らせは出ない');
+  assert.strictEqual(require('../src/clientchat').changesArePaid(db, ten(lid)), true);
+  assert.ok(/あと5回/.test((await (await post('/api/cancel-request', {}, lc)).json()).message));
+  for (let i = 2; i <= 5; i++) await lpay(i);
+  await cancel.processPending(db); assert.ok(!stopped.includes('s9'));
+  await lpay(6); await cancel.processPending(db); assert.ok(stopped.includes('s9'), '6回目のあとに止める');
 
   // 前からのお客様・未設定のときは出さない
   const old = { id: 'x', role: 'tenant', created_at: Date.parse('2019-01-01') };

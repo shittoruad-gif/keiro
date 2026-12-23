@@ -28,7 +28,7 @@ function latestSubscription(db, tenantId) {
 function planInfo(tenant) {
   const key = (tenant && tenant.plan) === 'light' ? 'light' : 'pro';
   const amount = key === 'light' ? config.planAmounts.light : config.planAmounts.pro;
-  const name = key === 'light' ? '旧料金のプラン' : 'Keiro';
+  const name = key === 'light' ? 'ライト' : 'Keiro';
   return { key, name, amount };
 }
 

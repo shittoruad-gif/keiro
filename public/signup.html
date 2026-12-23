@@ -15,7 +15,7 @@
       <div class="field"><label>店舗名 / 屋号</label><input name="name" type="text" autocomplete="organization"></div>
       <div class="field"><label>メールアドレス</label><input name="email" type="email" autocomplete="username" required></div>
       <div class="field"><label>パスワード（8文字以上）</label><input name="password" type="password" autocomplete="new-password" minlength="8" required></div>
-      <details class="code-box"><summary>パスコードをお持ちの方</summary>
+      <details class="code-box" id="code-box"><summary>パスコードをお持ちの方</summary>
         <div class="field"><input name="code" aria-label="パスコード" placeholder="例) KEIRO-XXXX-XXXX" autocomplete="off"></div>
       </details>
       <div class="terms-box">
@@ -23,7 +23,7 @@
         <ul id="terms-summary"></ul>
       </div>
       <input type="hidden" name="terms_version" id="terms-version">
-      <label class="agree"><input type="checkbox" name="agree" required><span>上の内容と、<a href="/terms" target="_blank" rel="noopener">利用規約</a>・<a href="/privacy" target="_blank" rel="noopener">プライバシーポリシー</a>に同意します</span></label>
+      <label class="agree"><input type="checkbox" name="agree" required><span>上の内容と、<a href="/terms" target="_blank" rel="noopener">利用規約</a><span id="extra-doc"></span>・<a href="/privacy" target="_blank" rel="noopener">プライバシーポリシー</a>に同意します</span></label>
       <button type="submit">同意して登録する</button>
       <p class="msg" id="msg"></p>
       <p class="alt">すでに登録済みの方は <a href="/login">ログイン</a></p>
@@ -34,7 +34,13 @@
   <script>
     initAuth('/auth/signup');
     KeiroTerms.mount({ courses: document.getElementById('courses'), summary: document.getElementById('terms-summary') })
-      .then((t) => { document.getElementById('terms-version').value = t.version; })
+      .then((t) => { document.getElementById('terms-version').value = t.version;
+        if (!t.doc) return;
+        // 専用URLの申し込み：特約も同意の対象にし、パスコード欄は出さない
+        const a = Object.assign(document.createElement('a'), { href: t.doc.path, target: '_blank', rel: 'noopener', textContent: t.doc.name });
+        document.getElementById('extra-doc').append('・', a);
+        document.getElementById('code-box').remove();
+      })
       .catch(() => { document.getElementById('msg').textContent = 'お申し込みの内容を読み込めませんでした。画面を読み込み直してください'; });
   </script>
 </body>
