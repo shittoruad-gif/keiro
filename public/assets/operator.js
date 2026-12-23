@@ -35,6 +35,7 @@ async function loadTenants() {
     tr.appendChild(el('td', null, [el('span', { class: 'status' }, [el('span', { class: 'dot ' + (t.billing_status || 'none') }), el('span', { text: BILLING_LABEL[t.billing_status] || t.billing_status })])]));
     // 初回設定（パスワード）の状況: 未設定=黄色で目立たせる
     const pwTd = el('td');
+    if (t.terms_accepted_at) pwTd.appendChild(el('div', { text: '規約に同意 ' + fmtDate(t.terms_accepted_at) + '（' + t.terms_version + '版）', style: 'font-size:11px;color:#8a949e' }));
     if (t.pw_set_at) {
       pwTd.appendChild(el('span', { text: '✅ 設定済み', style: 'color:#0f7a6b;font-weight:700;font-size:12px' }));
       if (t.last_login_at) pwTd.appendChild(el('div', { text: '最終ログイン ' + fmtDate(t.last_login_at), style: 'font-size:11px;color:#8a949e' }));
@@ -157,7 +158,7 @@ function lineOpen(id) {
   });
 })();
 
-const PLAN_LABEL = { pro: 'プロ', light: 'ライト' };
+const PLAN_LABEL = { pro: '月9,800円', light: '月4,980円（旧）' };
 
 async function loadCodes() {
   const rows = await api('/codes');

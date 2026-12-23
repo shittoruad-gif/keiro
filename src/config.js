@@ -74,6 +74,8 @@ const config = {
   // サブスク（トライアル日数・既定プラン）
   // trialDays: 制作を伴わない自己申込の既定（14日）。パスコード適用で個別に30日等へ上書き。
   trialDays: int(process.env.TRIAL_DAYS, 14),
+  // 利用規約の同意画面を、この日以降に作られた店舗へ出す（未設定なら出さない。新規登録の同意欄は常に必須）
+  termsRequiredFrom: Date.parse(process.env.TERMS_REQUIRED_FROM || '') || null,
   defaultPlan: {
     name: process.env.PLAN_NAME || 'スタンダード',
     amount: int(process.env.PLAN_AMOUNT, 4980), // 月額(円)
@@ -155,6 +157,8 @@ const config = {
     linkUrlPro: process.env.UNIVAPAY_LINK_URL_PRO || '',               // プロ（初回14日後課金・試用中の先行登録用）
     linkUrlProNow: process.env.UNIVAPAY_LINK_URL_PRO_NOW || '',        // プロ（当日課金・期限切れ後の申込用）
     linkUrlPro30: process.env.UNIVAPAY_LINK_URL_PRO_30D || '',         // プロ LINE構築客用（初回30日後課金）
+    // LINE構築（初回16,500円・30日後から月額9,800円）。UnivaPay側の設定: 毎月9,800円／初回金額16,500／次回まで P30D
+    linkUrlBuild: process.env.UNIVAPAY_LINK_URL_BUILD || '',
   },
 
   // AI初期構築（ホームページ/LPから自動生成）。キー未設定なら機能は無効表示。

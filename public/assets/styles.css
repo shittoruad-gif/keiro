@@ -225,3 +225,19 @@ button:disabled { opacity: .5; cursor: default; }
   table.grid.wk-table th, table.grid.wk-table td { padding: 8px 6px; }
   table.grid.wk-table th.num, table.grid.wk-table td.num { width: 22%; white-space: nowrap; }
 }
+
+/* 利用規約の同意 */
+.terms-box { background: #F4F8F8; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; font-size: 13px; line-height: 1.7; }
+.terms-box ul { margin: 6px 0 0; padding-left: 1.2em; }
+.terms-box li + li { margin-top: 4px; }
+.agree { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.6; margin-bottom: 14px; cursor: pointer; }
+.agree input { width: 18px; height: 18px; margin-top: 2px; flex: none; }
+
+.courses { display: grid; gap: 8px; margin-bottom: 16px; }
+.courses label { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 10px; padding: 12px; cursor: pointer; }
+.courses label:has(input:checked) { border-color: var(--accent); background: #F0F8F7; }
+.courses input { width: 18px; height: 18px; margin-top: 2px; flex: none; }
+.courses b { display: block; font-size: 15px; }
+.courses small { display: block; font-size: 12px; line-height: 1.6; color: var(--ink-2); }
+.code-box { margin-bottom: 14px; font-size: 13px; color: var(--ink-2); }
+.code-box summary { cursor: pointer; padding: 4px 0; }

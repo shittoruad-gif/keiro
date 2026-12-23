@@ -1,0 +1,101 @@
+'use strict';
+
+/**
+ * 利用規約への同意（契約書の代わり・2026-12-23 三上様）。
+ * 「いつ・だれが・どの版に」同意したかを残す。IPアドレスや端末情報は残さない。
+ * 規約の文面を変えたら TERMS_VERSION も必ず変える（文面のハッシュも一緒に残る）。
+ */
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const config = require('./config');
+
+const TERMS_VERSION = '2026-12-23';
+const TERMS_FILE = path.join(__dirname, '..', 'public', 'legal', 'terms.html');
+
+// 申し込みの種類（2026-12-23 三上様）。
+//   keiro … 最初からKeiro。申し込んだ日から月額9,800円。構築代は無料
+//   build … LINE構築。申込時に16,500円。Keiroが30日間無料で付き、31日目から月額9,800円（解約の連絡がなければ）
+const COURSES = {
+  keiro: {
+    name: 'Keiroではじめる',
+    price: '月額9,800円（税込）・構築代は無料・最低6か月',
+    summary: [
+      'お申し込みの日に最初の月額9,800円（税込・1店舗あたり）をお支払いいただき、以後、毎月自動でお支払いが続きます。',
+      '公式LINEの構築代は無料です（1店舗につき1回）。',
+      '最低ご利用期間は6か月（月額のお支払い6回）です。途中で解約を申し込まれた場合は、6回目のお支払いのあとに自動で終わります。違約金はありません。',
+      '納品後の修正は、1店舗につき月3回まで無料です。4回目からは有料で、先に見積りをお出しします。',
+    ],
+  },
+  build: {
+    name: 'LINE構築を頼む',
+    price: '初回16,500円（税込）・Keiroが30日間無料',
+    summary: [
+      'お申し込みの日に、公式LINEの構築代16,500円（税込）をお支払いいただきます。',
+      'お支払いの日を1日目として30日間、Keiroを無料で使えます（最初の構築のときの1回だけ）。',
+      '30日目までに解約のご連絡がなければ、31日目に、登録したカードで月額9,800円（税込・1店舗あたり）のお支払いが自動で始まり、以後毎月続きます。',
+      '30日目までに解約すれば、月額はかかりません。構築した公式LINEはそのまま使えます。',
+      '納品後の修正は有料です（30日間の無料期間中も同じ）。1回のご依頼につき3,300円（税込）からで、先に見積りをお出しします。月額9,800円のお支払いが始まったあとは、月3回まで無料です。',
+    ],
+  },
+};
+// どちらの申し込みにも共通
+const COMMON = [
+  '解約は、管理画面からいつでもお申し込みいただけます。お支払い済みの料金の返金や日割りはありません。',
+];
+const isCourse = (c) => Object.prototype.hasOwnProperty.call(COURSES, String(c));
+const summaryFor = (course) => [...(isCourse(course) ? COURSES[course].summary : []), ...COMMON];
+/** 画面に渡す形 */
+const publicInfo = () => ({
+  version: TERMS_VERSION,
+  courses: Object.keys(COURSES).map((key) => ({ key, name: COURSES[key].name, price: COURSES[key].price, summary: summaryFor(key) })),
+});
+
+let cachedHash = null;
+function termsHash() {
+  if (!cachedHash) cachedHash = crypto.createHash('sha256').update(fs.readFileSync(TERMS_FILE)).digest('hex');
+  return cachedHash;
+}
+
+function latest(db, tenantId) {
+  return db.prepare('SELECT * FROM terms_acceptances WHERE tenant_id = ? ORDER BY accepted_at DESC, id DESC LIMIT 1').get(tenantId) || null;
+}
+
+function record(db, tenant, source, course, now = Date.now()) {
+  db.prepare(
+    'INSERT INTO terms_acceptances (tenant_id, email, version, doc_sha256, source, course, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(tenant.id, tenant.email, TERMS_VERSION, termsHash(), source, course, now);
+  return latest(db, tenant.id);
+}
+
+/**
+ * ログイン後に同意画面を出すか。招待や店舗追加で作られ、まだ同意がない店舗だけ。
+ * TERMS_REQUIRED_FROM（例 2027-01-10）より前からのお客様には出さない。未設定なら誰にも出さない。
+ */
+function needsAcceptance(db, tenant) {
+  if (!tenant || tenant.role !== 'tenant') return false;
+  const from = config.termsRequiredFrom;
+  if (!from || tenant.created_at < from) return false;
+  return !latest(db, tenant.id);
+}
+
+function receiptText(tenant, row) {
+  const when = new Date(row.accepted_at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' });
+  return (
+    `${tenant.name || 'ご担当者'} 様\n\n` +
+    `Keiroの利用規約に同意いただきました。このメールは控えとして保管してください。\n\n` +
+    `同意した日時：${when}\n規約の版：${row.version}\nメールアドレス：${tenant.email}\nお申し込み：${COURSES[row.course].name}（${COURSES[row.course].price}）\n\n` +
+    `【主な内容】\n${summaryFor(row.course).map((s) => `・${s}`).join('\n')}\n\n` +
+    `利用規約：${config.baseUrl}/terms\n\n──────────\n株式会社しっとる（Keiro）`
+  );
+}
+
+/**
+ * 申し込みの種類を店舗に付ける。無料期間は「LINE構築」の支払いを受けたときに30日を付けるので、ここでは付けない。
+ * パスコードなどで既に無料期間がある店舗の期間は縮めない。
+ */
+function setCourse(db, tenantId, course, now = Date.now()) {
+  db.prepare('UPDATE tenants SET course = ?, trial_ends_at = COALESCE(trial_ends_at, ?), updated_at = ? WHERE id = ?').run(course, now, now, tenantId);
+}
+
+module.exports = { TERMS_VERSION, COURSES, isCourse, summaryFor, publicInfo, setCourse, termsHash, latest, record, needsAcceptance, receiptText };

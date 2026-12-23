@@ -10,6 +10,8 @@ const logger = require('./logger');
 const { getIp, escapeHtml } = require('./util');
 const { signToken, verifyToken, verifyLineSignature, verifyForwardToken, newId, sha256hex } = require('./sign');
 const mailer = require('./mailer');
+const terms = require('./terms');
+const cancel = require('./cancel');
 const linetoken = require('./linetoken');
 const { applyMatch, applyFollowHint } = require('./match');
 const { deleteLinkCascade } = require('./links');
@@ -1557,7 +1559,7 @@ ${body}
           mailer.sendMail({
             to: config.operator.email,
             subject: '[Keiro] 新規受付を終了したライトの金額で入金がありました',
-            text: `店舗: ${tenant.email}（${tenant.name || ''}）\n金額: ${planAmount}円\nライトプランは新規受付を終了しているため、プランはプロのままにしています。\n古いライトの決済リンクから申し込まれた可能性があります。金額の差（プロ9,800円との差）をご確認ください。`,
+            text: `店舗: ${tenant.email}（${tenant.name || ''}）\n金額: ${planAmount}円\nライトプランは新規受付を終了しているため、プランは月9,800円のままにしています。\n古いライトの決済リンクから申し込まれた可能性があります。金額の差（9,800円との差）をご確認ください。`,
           }).catch(() => {});
         }
         if (!matchedPlanKey) {
@@ -1589,7 +1591,10 @@ ${body}
         // 間に一時停止する隙間を無くす（＝実質「カード登録から◯日」で課金開始に揃う）。
         //   繰り延べ日数: プロ＋パスコード適用(LINE構築客)=30日 / それ以外(ライト・通常プロ)=14日
         if (!existing) {
-          const deferralDays = (tenant.plan === 'pro' && tenant.code_redeemed) ? 30 : 14;
+          //   2026-12 からのお申し込み: LINE構築=30日 / 最初からKeiro=無料期間なし（当日から月額）
+          const deferralDays = tenant.course === 'build' ? 30
+            : tenant.course === 'keiro' ? 0
+            : (tenant.plan === 'pro' && tenant.code_redeemed) ? 30 : 14;
           const alignedEnd = Date.now() + deferralDays * 24 * 3600 * 1000;
           if ((tenant.trial_ends_at || 0) < alignedEnd) {
             db.prepare('UPDATE tenants SET trial_ends_at = ?, updated_at = ? WHERE id = ?').run(alignedEnd, Date.now(), tenant.id);
@@ -2045,13 +2050,31 @@ ${body}
   const auth = express.Router();
   auth.use(express.json());
 
+  // 同意の控えをメールで送る（失敗しても登録・同意は成立）
+  const sendTermsReceipt = (tenant, row) => Promise.resolve()
+    .then(() => mailer.sendMail({ to: tenant.email, subject: '【Keiro】利用規約への同意の控え', text: terms.receiptText(tenant, row) }))
+    .catch((e) => logger.error('terms receipt mail error', { tenant_id: tenant.id, err: String((e && e.message) || e) }));
+
+  auth.get('/terms-summary', (req, res) => res.json(terms.publicInfo()));
+
   auth.post('/signup', authLimiter, (req, res) => {
-    const { email, password, name } = req.body || {};
+    const { email, password, name, agree, course, terms_version: seenVersion } = req.body || {};
+    if (!terms.isCourse(course)) return res.status(400).json({ error: 'お申し込みの内容を選んでください' });
+    if (agree !== true || seenVersion !== terms.TERMS_VERSION) {
+      return res.status(400).json({ error: '利用規約の内容を確認し、同意の欄にチェックを入れてください。チェックしても進めないときは、画面を読み込み直してください' });
+    }
     if (!email || !password || String(password).length < 8) {
       return res.status(400).json({ error: 'メールアドレスと8文字以上のパスワードが必要です' });
     }
-    const t = tenantmod.createTenant(db, { email, password, name });
+    // 登録と同意の記録は必ず一緒に残す（片方だけにしない）
+    const { t, acceptance } = db.transaction(() => {
+      const created = tenantmod.createTenant(db, { email, password, name });
+      if (!created) return { t: null, acceptance: null };
+      terms.setCourse(db, created.id, course);
+      return { t: db.prepare('SELECT * FROM tenants WHERE id = ?').get(created.id), acceptance: terms.record(db, created, 'signup', course) };
+    })();
     if (!t) return res.status(409).json({ error: 'このメールアドレスは既に登録されています' });
+    sendTermsReceipt(t, acceptance);
     // 登録時パスコード（任意）: LINE構築客はここで30日プロを即適用
     let code_applied = false, code_error = null;
     const code = String((req.body || {}).code || '').trim();
@@ -2064,7 +2087,7 @@ ${body}
     authmod.setSessionCookie(res, authmod.signJwt({ sub: t.id, role: t.role }));
     logger.info('tenant signup', { tenant_id: t.id, code_applied });
     // 運営の事務グループへ「新規申込」を知らせる（担当スタッフ名つき・待たない・失敗しても登録は成立）
-    require('./intakenotify').notifySignup({ name: t.name || name, email: t.email || email, codeApplied: code_applied, codeError: code_error }).catch(() => {});
+    require('./intakenotify').notifySignup({ name: t.name || name, email: t.email || email, course: terms.COURSES[course].name, codeApplied: code_applied, codeError: code_error }).catch(() => {});
     res.status(201).json({ ok: true, code_applied, code_error });
   });
 
@@ -2134,7 +2157,25 @@ ${body}
       limits: billing.planLimits(req.tenant),
       billing: { status: st.status, active: st.active, in_trial: st.inTrial, trial_ends_at: st.trialEndsAt },
       tutorial_seen_at: req.tenant.tutorial_seen_at || null,
+      terms_required: terms.needsAcceptance(db, req.tenant),
     });
+  });
+
+  // 招待・店舗追加で作られた店舗の、初回ログイン時の同意
+  api.post('/terms/accept', (req, res) => {
+    const b = req.body || {};
+    if (b.agree !== true || b.terms_version !== terms.TERMS_VERSION) {
+      return res.status(400).json({ error: '画面を読み込み直して、利用規約をもう一度ご確認ください' });
+    }
+    if (!terms.isCourse(b.course)) return res.status(400).json({ error: 'お申し込みの内容を選んでください' });
+    if (terms.needsAcceptance(db, req.tenant)) {
+      const row = db.transaction(() => {
+        terms.setCourse(db, req.tenant.id, b.course);
+        return terms.record(db, req.tenant, 'app', b.course);
+      })();
+      sendTermsReceipt(req.tenant, row);
+    }
+    res.json({ ok: true });
   });
 
   // 使い方ツアーを見終えた（スキップ含む）。以後の自動表示を止める
@@ -2178,7 +2219,7 @@ ${body}
     const limits = billing.planLimits(req.tenant);
     if (limits.maxLinks != null) {
       const n = db.prepare('SELECT COUNT(*) n FROM links WHERE tenant_id = ?').get(req.tenant.id).n;
-      if (n >= limits.maxLinks) return res.status(403).json({ error: `ライトプランで作成できる計測リンクは${limits.maxLinks}本までです。プロプランへの変更をご検討ください。` });
+      if (n >= limits.maxLinks) return res.status(403).json({ error: `旧料金で作成できる計測リンクは${limits.maxLinks}本までです。月9,800円への変更をご検討ください。` });
     }
     const id = newId('lnk');
     db.prepare(
@@ -2313,8 +2354,14 @@ ${body}
     // 決済リンクの選択:
     //  試用中（カード先行登録）→ 繰り延べリンク: ライト14日後 / プロ＋パスコード適用(LINE構築客)30日後 / プロ通常14日後
     //  期限切れ・未契約（今すぐ課金が正しい）→ 当日課金リンク: ライト当日 / プロ当日
+    //  2026-12 からのお申し込み（course あり）→ 初めての支払いは種類ごとのリンク。30日無料は最初の1回だけなので、
+    //  一度でも契約があれば（解約後の再開など）当日課金リンクにする
     let linkUrl;
-    if (st.inTrial) {
+    const course = terms.isCourse(req.tenant.course) ? req.tenant.course : null;
+    const firstPayment = !billing.latestSubscription(db, req.tenant.id);
+    if (course) {
+      linkUrl = (course === 'build' && firstPayment) ? config.univapay.linkUrlBuild : config.univapay.linkUrlProNow;
+    } else if (st.inTrial) {
       if (pi.key === 'light') linkUrl = config.univapay.linkUrlLight;
       else if (req.tenant.code_redeemed && config.univapay.linkUrlPro30) linkUrl = config.univapay.linkUrlPro30;
       else linkUrl = config.univapay.linkUrlPro;
@@ -2328,7 +2375,8 @@ ${body}
     const permanent = st.inTrial && (st.trialEndsAt - Date.now()) > 3000 * 24 * 3600 * 1000;
     res.json({
       status: st.status, active: st.active, in_trial: st.inTrial, trial_ends_at: st.trialEndsAt,
-      permanent,
+      permanent, course, first_payment: firstPayment, cancel_remaining: cancel.remainingPayments(db, req.tenant),
+      cancel_pending: !!req.tenant.cancel_pending_at, canceled: !!st.subscription && st.subscription.status === 'canceled', paid_until: req.tenant.paid_until || null,
       plan_key: pi.key,
       plan: { name: pi.name, amount: pi.amount, currency: config.univapay.currency, interval: 'month' },
       code_redeemed: !!req.tenant.code_redeemed,
@@ -2385,6 +2433,7 @@ ${body}
     const count = myStores(req.tenant).length;
     if (count >= MAX_STORES_PER_OWNER) return res.status(400).json({ error: `店舗数の上限（${MAX_STORES_PER_OWNER}店舗）に達しています。運営までご相談ください。` });
     const t = tenantmod.createStore(db, req.tenant, name);
+    terms.setCourse(db, t.id, 'keiro'); // 店舗の追加は最初からKeiro（30日無料は最初のLINE構築の1回だけ）
     logger.info('store created', { owner: req.tenant.id, new_tenant: t.id, name });
     res.status(201).json({ ok: true, id: t.id, name: t.name });
   });
@@ -2466,8 +2515,25 @@ ${body}
   });
 
   // ---- 解約申請（アプリ内から）: サポートの対応キュー＋運営メールに乗せる ----
-  api.post('/cancel-request', (req, res) => {
+  api.post('/cancel-request', async (req, res) => {
     const reason = String((req.body || {}).reason || '').trim().slice(0, 1000);
+    // 2026-12 からのお申し込みは、課金の停止まで自動（運営の作業なし）
+    if (terms.isCourse(req.tenant.course)) {
+      if (!cancel.liveSubs(db, req.tenant.id).length) return res.status(400).json({ error: '止めるお支払いはありません。このまま何もしなければ、料金はかかりません。' });
+      const remaining = cancel.remainingPayments(db, req.tenant);
+      const state = await cancel.request(db, req.tenant.id);
+      const message = state === 'done' ? '解約の手続きが完了しました。今後、月額のお支払いはありません。'
+        : remaining ? `解約を受け付けました。最低ご利用期間（6か月）があるため、あと${remaining}回のお支払いのあとに自動で終わります。それまでは、これまでどおりお使いいただけます。`
+        : '解約を受け付けました。お支払いを止める手続きを進めています。完了したらメールでお知らせします。';
+      support.saveMessage(db, { tenantId: req.tenant.id, sender: 'tenant', text: `【解約申請】${reason ? `理由: ${reason}` : '（理由の記載なし）'}` });
+      support.saveMessage(db, { tenantId: req.tenant.id, sender: 'system', text: message });
+      mailer.sendMail({
+        to: config.operator.email,
+        subject: `[Keiro] 解約申請（自動で処理します）: ${req.tenant.name || req.tenant.email}`,
+        text: `${req.tenant.name || ''}（${req.tenant.email}）\n理由: ${reason || '（記載なし）'}\n\nお客様への案内: ${message}\n\n作業は要りません。止められなかったときだけ、別のメールでお知らせします。`,
+      }).catch((e) => logger.error('cancel request mail error', { err: String((e && e.message) || e) }));
+      return res.json({ ok: true, message });
+    }
     db.prepare('UPDATE tenants SET cancel_requested_at = ? WHERE id = ?').run(Date.now(), req.tenant.id);
     support.saveMessage(db, {
       tenantId: req.tenant.id, sender: 'tenant', escalated: true,
@@ -2475,16 +2541,23 @@ ${body}
     });
     support.saveMessage(db, {
       tenantId: req.tenant.id, sender: 'system',
-      text: '解約のお申し出を受け付けました。担当者から手続きのご案内をこの欄とメールにお送りします。なお、無料期間中の解約は費用が一切かかりません。',
+      text: '解約のお申し出を受け付けました。担当者から手続きのご案内をこの欄とメールにお送りします。無料期間中の解約なら、月額はかかりません。',
     });
     if (config.operator.email) {
       mailer.sendMail({
         to: config.operator.email,
         subject: `[Keiro] ⚠️ 解約申請: ${req.tenant.name || req.tenant.email}`,
-        text: `院: ${req.tenant.name || ''}（${req.tenant.email}）\nプラン: ${req.tenant.plan === 'light' ? 'ライト' : 'プロ'}\n理由: ${reason || '（記載なし）'}\n\n運営管理画面のサポート欄から連絡してください: ${config.baseUrl}/operator`,
+        text: `院: ${req.tenant.name || ''}（${req.tenant.email}）\nプラン: ${req.tenant.plan === 'light' ? '月4,980円（旧）' : '月9,800円'}\n理由: ${reason || '（記載なし）'}\n\n運営管理画面のサポート欄から連絡してください: ${config.baseUrl}/operator`,
       }).catch((e) => logger.error('cancel request mail error', { err: String((e && e.message) || e) }));
     }
     logger.info('cancel requested', { tenant_id: req.tenant.id });
+    res.json({ ok: true });
+  });
+
+  // 解約の予定を取り消す（課金を止める前だけ）
+  api.post('/cancel-withdraw', (req, res) => {
+    if (!cancel.withdraw(db, req.tenant.id)) return res.status(400).json({ error: '取り消せる解約の予定がありません' });
+    support.saveMessage(db, { tenantId: req.tenant.id, sender: 'system', text: '解約の予定を取り消しました。これまでどおりご利用いただけます。' });
     res.json({ ok: true });
   });
 
@@ -2538,7 +2611,7 @@ ${body}
       mailer.sendMail({
         to: config.operator.email,
         subject: `[Keiro] サポート問い合わせ: ${req.tenant.name || req.tenant.email}`,
-        text: `院: ${req.tenant.name || ''}（${req.tenant.email}）\nプラン: ${req.tenant.plan === 'light' ? 'ライト' : 'プロ'}\n\n--- 直近の会話 ---\n${recent}\n\n返信は運営管理画面のサポート欄から: ${config.baseUrl}/operator`,
+        text: `院: ${req.tenant.name || ''}（${req.tenant.email}）\nプラン: ${req.tenant.plan === 'light' ? '月4,980円（旧）' : '月9,800円'}\n\n--- 直近の会話 ---\n${recent}\n\n返信は運営管理画面のサポート欄から: ${config.baseUrl}/operator`,
       }).catch((e) => logger.error('support escalate mail error', { err: String((e && e.message) || e) }));
     }
     logger.info('support escalated', { tenant_id: req.tenant.id });
@@ -2557,6 +2630,7 @@ ${body}
   });
 
   api.post('/billing/cancel', async (req, res) => {
+    if (terms.isCourse(req.tenant.course)) return res.status(400).json({ error: '解約は、画面の「解約をご希望の方はこちら」からお申し込みください' });
     const sub = billing.latestSubscription(db, req.tenant.id);
     if (!sub || !sub.univapay_subscription_id) return res.status(404).json({ error: 'サブスクリプションがありません' });
     // UnivaPay側の解約が成功したことを確認してからDBを解約にする。
@@ -2583,7 +2657,7 @@ ${body}
     const limits = billing.planLimits(req.tenant);
     if (limits.maxStepCampaigns != null) {
       const n = db.prepare('SELECT COUNT(*) n FROM step_campaigns WHERE tenant_id = ?').get(req.tenant.id).n;
-      if (n >= limits.maxStepCampaigns) return res.status(403).json({ error: `ライトプランで作成できるステップ配信シナリオは${limits.maxStepCampaigns}件までです。プロプランへの変更をご検討ください。` });
+      if (n >= limits.maxStepCampaigns) return res.status(403).json({ error: `旧料金で作成できるステップ配信シナリオは${limits.maxStepCampaigns}件までです。月9,800円への変更をご検討ください。` });
     }
     res.status(201).json(steps.createCampaign(db, req.tenant.id, { name: b.name, media: b.media, audienceTag: b.audience_tag, active: b.active }));
   });
@@ -2612,7 +2686,7 @@ ${body}
   // プロプラン限定機能（契約書 別紙「プラン別 機能一覧」）
   const requirePro = (feature) => (req, res, next) => {
     const limits = billing.planLimits(req.tenant);
-    if (!limits[feature]) return res.status(403).json({ error: 'この機能はプロプラン限定です。プランの変更は運営までご連絡ください。', pro_only: true });
+    if (!limits[feature]) return res.status(403).json({ error: 'この機能は旧料金（月4,980円）では使えません。変更は運営までご連絡ください。', pro_only: true });
     next();
   };
 
@@ -2863,7 +2937,7 @@ ${body}
     const imageBuffer = Buffer.from(m[2], 'base64');
     if (imageBuffer.length > 10 * 1024 * 1024) return res.status(400).json({ error: '画像が大きすぎます（10MB以下にしてください）' });
     if (b.audience_tag && !billing.planLimits(req.tenant).richmenuByTag) {
-      return res.status(403).json({ error: 'タグ別のリッチメニュー出し分けはプロプラン限定です。', pro_only: true });
+      return res.status(403).json({ error: 'タグ別のリッチメニュー出し分けは旧料金（月4,980円）では使えません。', pro_only: true });
     }
     const r = await richmenu.createAndDeploy(db, req.tenant, {
       name: b.name, template: b.template, chatBarText: b.chat_bar_text, cells: b.cells,
@@ -3193,7 +3267,7 @@ ${body}
       res.json(r);
     } catch (e) {
       logger.error('pro-kit failed', { tenant_id: req.tenant.id, err: String(e && e.message || e) });
-      res.status(500).json({ error: 'プロ機能の一括作成に失敗しました' });
+      res.status(500).json({ error: '機能の一括作成に失敗しました' });
     }
   });
 
@@ -3466,7 +3540,8 @@ ${body}
       const st = billing.subscriptionState(db, t);
       const clicks = db.prepare('SELECT COUNT(*) n FROM clicks WHERE tenant_id = ? AND keiro_human(ua, ip) = 1').get(t.id).n;
       const follows = db.prepare("SELECT COUNT(*) n FROM follows WHERE tenant_id = ? AND status='matched'").get(t.id).n;
-      return { ...t, billing_status: st.status, billing_active: st.active, clicks, follows };
+      const ta = terms.latest(db, t.id);
+      return { ...t, billing_status: st.status, billing_active: st.active, clicks, follows, terms_accepted_at: ta ? ta.accepted_at : null, terms_version: ta ? ta.version : null };
     }));
   });
 

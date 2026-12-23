@@ -28,7 +28,7 @@ function latestSubscription(db, tenantId) {
 function planInfo(tenant) {
   const key = (tenant && tenant.plan) === 'light' ? 'light' : 'pro';
   const amount = key === 'light' ? config.planAmounts.light : config.planAmounts.pro;
-  const name = key === 'light' ? 'ライトプラン' : 'プロプラン';
+  const name = key === 'light' ? '旧料金のプラン' : 'Keiro';
   return { key, name, amount };
 }
 
@@ -90,7 +90,9 @@ function subscriptionState(db, tenant) {
   else status = 'none';
 
   // 無料期間中はカード未登録でも解約後でも計測を止めない（解約＝満了後に自動課金しないだけ）。
-  const active = tenant.role === 'operator' || subActive || inTrial;
+  // 解約後も、支払い済みの期間が終わるまでは使える（src/cancel.js が paid_until を入れる）
+  const paidLeft = !!sub && sub.status === 'canceled' && Date.now() < (tenant.paid_until || 0);
+  const active = tenant.role === 'operator' || subActive || inTrial || paidLeft;
   return { active, status, inTrial, trialEndsAt, subscription: sub || null };
 }
 
