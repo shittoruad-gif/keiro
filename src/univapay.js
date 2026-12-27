@@ -83,19 +83,21 @@ let linkIdCache = null;
 
 function configuredLinkUrls() {
   const u = config.univapay;
-  return [u.linkUrlLight, u.linkUrlLightNow, u.linkUrlPro, u.linkUrlProNow, u.linkUrlPro30]
+  return [u.linkUrlLight, u.linkUrlLightNow, u.linkUrlPro, u.linkUrlProNow, u.linkUrlPro30, u.linkUrlBuild]
     .map((s) => String(s || '').trim()).filter(Boolean);
 }
 
 function linkIdFromCheckoutUrl(url) {
-  const m = String(url || '').match(/checkout\.gopay\.jp\/info\/([0-9a-f-]{16,})/i);
+  const m = String(url || '').match(/checkout\.(?:gopay\.jp|univapay\.com)\/info\/([0-9a-f-]{16,})/i);
   return m ? m[1].toLowerCase() : null;
 }
 
-/** 設定されている決済リンク5本を linkId の集合に解決する（1回だけ・以降はキャッシュ）。 */
+/** 設定されている決済リンクを linkId の集合に解決する（全部解決できたらキャッシュ）。
+ *  1本でも解決できなかったときは complete=false を付け、belongsToKeiro はリンクで外さない。 */
 async function resolveLinkIds() {
   if (linkIdCache) return linkIdCache;
   const ids = new Set();
+  let missed = 0;
   for (const url of configuredLinkUrls()) {
     const direct = linkIdFromCheckoutUrl(url);
     if (direct) { ids.add(direct); continue; }
@@ -104,12 +106,14 @@ async function resolveLinkIds() {
       const loc = res.headers.get('location') || '';
       const id = linkIdFromCheckoutUrl(loc);
       if (id) ids.add(id);
-      else logger.warn('決済リンクのIDを解決できませんでした', { url, status: res.status });
+      else { missed += 1; logger.warn('決済リンクのIDを解決できませんでした', { url, status: res.status }); }
     } catch (e) {
+      missed += 1;
       logger.warn('決済リンクのIDを解決できませんでした', { url, err: String((e && e.message) || e) });
     }
   }
-  if (ids.size) linkIdCache = ids;
+  ids.complete = ids.size > 0 && missed === 0;
+  if (ids.complete) linkIdCache = ids;
   return ids;
 }
 
@@ -139,14 +143,21 @@ const LINE_BUILD_FEE = 16500;
  * 金額で見分ける。実測（2026-09-16）でも、ストアにある9,800円4件はすべてKeiroの決済リンク経由で、
  * 4,980円は0件、他事業は 2,980／3,300／4,480／6,980／8,800／11,000／14,300／16,500／19,800／49,500／660,000 と重ならない。
  *
- * @param {Set<string>} knownLinkIds resolveLinkIds() の結果（金額が分からないときだけ使う）
+ * 2026-12-27 三上様「直す」: Threads Studio の月額も9,800円になり、金額だけでは見分けられなくなった
+ * （Threadsの入金でKeiroが契約中になった実例あり）。金額が一致しても、Keiro以外の決済リンクから
+ * 作られたと分かるものは除く。リンクが分からないとき・Keiroのリンクを全部は解決できていないときは、今までどおり金額で決める。
+ *
+ * @param {Set<string>} knownLinkIds resolveLinkIds() の結果（complete=true のときだけ、リンクで除く）
  * @param {string|null} linkId ペイロードのリンクID
  * @param {number|null} amount 金額
  */
 function belongsToKeiro(knownLinkIds, linkId, amount) {
   const n = Number(amount);
-  // 金額が分かるときは金額だけで決める（16,500円の公式LINE構築代はここで false になる）。
-  if (Number.isFinite(n) && n > 0) return isPlanAmount(n);
+  // 金額が分かるときは、まず金額で決める（16,500円の公式LINE構築代はここで false になる）。
+  if (Number.isFinite(n) && n > 0) {
+    if (!isPlanAmount(n)) return false;
+    return !(linkId && knownLinkIds && knownLinkIds.complete && !knownLinkIds.has(linkId));
+  }
   // 金額が取れないときに限り、決済リンクで見分ける。
   if (linkId && knownLinkIds && knownLinkIds.size) return knownLinkIds.has(linkId);
   return false;

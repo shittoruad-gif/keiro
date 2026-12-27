@@ -541,10 +541,15 @@ await check('照合: 状態が同じでも、次回の請求日が進んでい�
 
 await check('univapay: Keiroの決済かどうかはリンクIDで判定し、取れなければ金額で代替', () => {
   const ids = new Set(['11f17f7a-a19d-cebe-995f-33065c867859']); // プロ30日後課金のリンク
-  // リンクIDが分かるときは、それだけで決める（金額は見ない）
   assert.strictEqual(univapay.belongsToKeiro(ids, '11f17f7a-a19d-cebe-995f-33065c867859', 9800), true, '自分のリンク＝Keiro');
-  // 三上様の決め（2026-09-16）: 金額で判断する。9,800／4,980はリンクに関係なくKeiro
+  // リンクを全部は解決できていないとき（complete でない）: 金額で判断する
   assert.strictEqual(univapay.belongsToKeiro(ids, '11ee9ad6-e1de-7c3e-8bbf-37f3ddb699c5', 9800), true, '9,800円はKeiroの月額');
+  // 全部解決できているとき: 金額が同じでも、他事業のリンク（Threads Studio の9,800円など）は除く
+  const full = new Set(ids); full.complete = true;
+  assert.strictEqual(univapay.belongsToKeiro(full, '11ee9ad6-e1de-7c3e-8bbf-37f3ddb699c5', 9800), false, '他事業の9,800円は除く');
+  assert.strictEqual(univapay.belongsToKeiro(full, '11ee9ad6-e1de-7c3e-8bbf-37f3ddb699c5', 4980), false, '他事業の4,980円は除く');
+  assert.strictEqual(univapay.belongsToKeiro(full, '11f17f7a-a19d-cebe-995f-33065c867859', 9800), true, '自分のリンクの9,800円');
+  assert.strictEqual(univapay.belongsToKeiro(full, null, 9800), true, 'リンクが分からなければ金額で');
   assert.strictEqual(univapay.belongsToKeiro(ids, '11f17f7a-a19d-cebe-995f-33065c867859', 16500), false, '16,500円は公式LINE構築代なので月額契約ではない');
   assert.strictEqual(univapay.belongsToKeiro(ids, null, 11000), false, '交通事故の11,000円は非該当');
   assert.strictEqual(univapay.belongsToKeiro(ids, '11f17f7a-a19d-cebe-995f-33065c867859', null), true, '金額が取れないときは自分のリンクで判断');

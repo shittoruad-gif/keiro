@@ -2060,6 +2060,7 @@ ${body}
   auth.post('/signup', authLimiter, (req, res) => {
     const { email, password, name, agree, course, terms_version: seenVersion } = req.body || {};
     if (!terms.isCourse(course)) return res.status(400).json({ error: 'お申し込みの内容を選んでください' });
+    if (terms.isClosed(course)) return res.status(400).json({ error: 'この内容の新しいお申し込みは終了しました。画面を読み込み直してお選びください' });
     if (agree !== true || seenVersion !== terms.TERMS_VERSION) {
       return res.status(400).json({ error: '利用規約の内容を確認し、同意の欄にチェックを入れてください。チェックしても進めないときは、画面を読み込み直してください' });
     }
@@ -2168,6 +2169,7 @@ ${body}
       return res.status(400).json({ error: '画面を読み込み直して、利用規約をもう一度ご確認ください' });
     }
     if (!terms.isCourse(b.course)) return res.status(400).json({ error: 'お申し込みの内容を選んでください' });
+    if (terms.isClosed(b.course)) return res.status(400).json({ error: 'この内容の新しいお申し込みは終了しました。画面を読み込み直してお選びください' });
     if (terms.needsAcceptance(db, req.tenant)) {
       const row = db.transaction(() => {
         terms.setCourse(db, req.tenant.id, b.course);

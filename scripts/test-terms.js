@@ -150,6 +150,11 @@ const authmod = require('../src/auth');
   // ---- ライト（専用URLだけ）：当日から4,980円・最低6か月・修正は有料 ----
   const inf = async (q) => (await (await fetch(base + '/auth/terms-summary' + q)).json()).courses.map((x) => x.key);
   assert.deepStrictEqual(await inf(''), ['keiro', 'build'], '一般の画面にライトを出さない');
+  // 受付は終了（2026-12-27）。専用URLを開いても一般の種類だけが出て、直接送っても登録できない
+  assert.deepStrictEqual(await inf('?course=light'), ['keiro', 'build'], '終了後はライトを出さない');
+  assert.strictEqual((await post('/auth/signup', { email: 'lx@test.example', password: 'pass12345', name: 'LX', agree: true, course: 'light', terms_version: sum.version })).status, 400);
+  assert.ok(!db.prepare('SELECT id FROM tenants WHERE email = ?').get('lx@test.example'));
+  process.env.LIGHT_SIGNUP_OPEN = 'true'; // ここから下は、開いているときの動き
   assert.deepStrictEqual(await inf('?course=build'), ['keiro', 'build']); assert.deepStrictEqual(await inf('?course=light'), ['light']);
   assert.strictEqual((await fetch(base + '/terms/light')).status, 200);
   assert.strictEqual((await post('/auth/signup', { email: 'l@test.example', password: 'pass12345', name: 'L', agree: true, course: 'light', terms_version: sum.version })).status, 201);

@@ -53,6 +53,9 @@ const COURSES = {
     ],
   },
 };
+// ライトの新しい受付は 2026-12-27 で終了。すでにライトの店舗の契約・画面・支払いは変えない。
+// 開け直すときだけ、環境変数 LIGHT_SIGNUP_OPEN=true を入れる
+const isClosed = (c) => c === 'light' && process.env.LIGHT_SIGNUP_OPEN !== 'true';
 // どの申し込みにも共通
 const COMMON = [
   '解約は、管理画面からいつでもお申し込みいただけます。お支払い済みの料金の返金や日割りはありません。',
@@ -63,7 +66,7 @@ const summaryFor = (course) => [...(isCourse(course) ? COURSES[course].summary :
 const publicInfo = (wanted) => ({
   version: TERMS_VERSION,
   courses: Object.keys(COURSES)
-    .filter((key) => (isCourse(wanted) && COURSES[wanted].hidden ? key === wanted : !COURSES[key].hidden))
+    .filter((key) => (isCourse(wanted) && COURSES[wanted].hidden && !isClosed(wanted) ? key === wanted : !COURSES[key].hidden))
     .map((key) => ({ key, name: COURSES[key].name, price: COURSES[key].price, summary: summaryFor(key), doc: COURSES[key].doc ? { path: COURSES[key].doc.path, name: COURSES[key].doc.name } : null })),
 });
 
@@ -116,4 +119,4 @@ function setCourse(db, tenantId, course, now = Date.now()) {
   if (course === 'light') db.prepare("UPDATE tenants SET plan = 'light' WHERE id = ?").run(tenantId);
 }
 
-module.exports = { TERMS_VERSION, COURSES, isCourse, summaryFor, publicInfo, setCourse, termsHash, latest, record, needsAcceptance, receiptText };
+module.exports = { TERMS_VERSION, COURSES, isCourse, isClosed, summaryFor, publicInfo, setCourse, termsHash, latest, record, needsAcceptance, receiptText };
