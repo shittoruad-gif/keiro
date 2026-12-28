@@ -17,7 +17,6 @@
 const tenantmod = require('./tenant');
 const line = require('./line');
 const linetoken = require('./linetoken');
-const config = require('./config');
 
 const DAY = 24 * 3600 * 1000;
 
@@ -81,7 +80,7 @@ async function diagnose(db, tenantIn, opts = {}) {
   const live = opts.live !== false;
   const items = [];
   const add = (it) => items.push(it);
-  const myWebhook = `${config.baseUrl}/webhook/${tenant.webhook_token}`;
+  const forwarded = linetoken.isForwarded(tenant);
 
   // 1) LINEとつながっているか
   let tokenValid = null, botName = null;
@@ -91,7 +90,15 @@ async function diagnose(db, tenantIn, opts = {}) {
     if (tokenValid && info.info) botName = info.info.displayName || info.info.basicId || null;
     else if (info && info.http_status === 0) tokenValid = null; // 通信の一時エラーは判定しない
   } else if (h.token_set) tokenValid = !h.token_error;
-  if (!h.secret_set || !h.token_set) {
+  if (forwarded) {
+    // 予約システムなどから転送で届いている店。鍵を入れると返事が二重になるので「つなぐ」は案内しない（2026-12-28）
+    const days = Math.floor((now - tenant.webhook_last_at) / DAY);
+    if (days >= 14) add({ key: 'line_connect', level: 'warn', title: 'しばらくLINEからの連絡が届いていません',
+      detail: `お店のLINEは、ほかのシステム（予約システムなど）を通してKeiroにつながっています。最後に届いたのは${days}日前です。お客様からの動きが無いだけなら問題ありません。Channel ID などの登録は必要ありません。` });
+    else add({ key: 'line_connect', level: 'ok', title: 'お店のLINEとつながっています（予約システムなど、ほかのシステムを通して届いています）', detail: '' });
+    add({ key: 'silent', level: 'info', title: '計測だけのモードで動いています',
+      detail: 'Keiroからはお客様に何も送りません。返事はほかのシステムが行っています。返事が二重になるため、「LINEとつなぐ」の設定（Channel ID・Channel secret）は入れないでください。' });
+  } else if (!h.secret_set || !h.token_set) {
     add({ key: 'line_connect', level: 'todo', title: 'お店のLINEとつなぐ',
       detail: 'LINE公式アカウントの管理画面（設定 → Messaging API）にある「Channel ID」と「Channel secret」の2つを貼るだけです。むずかしい設定はKeiroが代わりに行います。',
       fix: { type: 'goto', nav: 'setting', target: '#wizard', label: 'つなぐ画面を開く' } });
@@ -113,7 +120,7 @@ async function diagnose(db, tenantIn, opts = {}) {
   if (connected) {
     let wh = null;
     if (live && tokenValid) { const w = await (opts.getWebhook || line.getWebhookEndpoint)(s.line.channelAccessToken); if (w && w.ok) wh = w; }
-    if (wh && wh.endpoint !== myWebhook) {
+    if (wh && !linetoken.isOwnWebhook(wh.endpoint, tenant)) {
       add({ key: 'webhook', level: 'todo', title: 'LINEからの連絡が、Keiroに届かない設定になっています',
         detail: `いまの届け先は「${wh.endpoint || '未設定'}」です。このままでは自動の返事も友だちの記録も動きません。Keiroに切り替えると、前の届け先には届かなくなります（前の値はKeiroが控えておき、戻せます）。`,
         fix: { type: 'switch', label: '届け先をKeiroに切り替える' } });
@@ -137,6 +144,8 @@ async function diagnose(db, tenantIn, opts = {}) {
       fix: { type: 'goto', nav: 'setting', target: '#sec-settings', label: '設定を見る' } });
   }
 
+  // 3)〜5) はKeiroからお客様に送る設定。転送で計測だけしている店では使わないので点検しない
+  if (!forwarded) {
   // 3) 最初の設定（自動の返事・自動メッセージ・振り分け）
   const nReplies = count(db, 'SELECT COUNT(*) n FROM autoreplies WHERE tenant_id = ? AND active = 1', tid);
   const nSteps = count(db, 'SELECT COUNT(*) n FROM step_campaigns WHERE tenant_id = ? AND active = 1', tid);
@@ -165,6 +174,8 @@ async function diagnose(db, tenantIn, opts = {}) {
     fix: { type: 'goto', nav: 'auto', target: '#sec-richmenu', label: 'メニューを作る' } });
   else add({ key: 'richmenu', level: 'ok', title: 'トーク画面の下のメニューが出ています', detail: '' });
 
+  }
+
   // 6) 友だちを増やす（店頭のQR）
   const nLinks = count(db, 'SELECT COUNT(*) n FROM links WHERE tenant_id = ?', tid);
   const nFriends = count(db, "SELECT COUNT(*) n FROM friends WHERE tenant_id = ? AND status = 'active'", tid);
@@ -176,8 +187,8 @@ async function diagnose(db, tenantIn, opts = {}) {
     fix: { type: 'goto', nav: 'promo', target: '#sec-links', label: 'ポスターを開く' } });
   else add({ key: 'qr', level: 'ok', title: `Keiroで記録された友だち ${nFriends}人`, detail: '' });
 
-  // 7) 返事を待っているお客様
-  const waiting = waitingCustomers(db, tid, now);
+  // 7) 返事を待っているお客様（転送の店は、ほかのシステムからの返事がKeiroに見えないので数えない）
+  const waiting = forwarded ? 0 : waitingCustomers(db, tid, now);
   if (waiting) add({ key: 'inbox', level: 'warn', title: `返事を待っているお客様が${waiting}人います`,
     detail: '最後のメッセージがお客様からのままになっています（14日以内）。返事の下書きはAIが3案出せます。',
     fix: { type: 'goto', nav: 'talk', target: '#sec-inbox', label: 'メッセージを見る' } });

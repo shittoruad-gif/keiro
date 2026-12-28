@@ -5,6 +5,7 @@
 const line = require('./line');
 const tenantmod = require('./tenant');
 const logger = require('./logger');
+const config = require('./config');
 
 const RENEW_BEFORE_MS = 7 * 24 * 3600 * 1000;
 
@@ -111,6 +112,22 @@ function health(tenant) {
 }
 
 /**
+ * ほかのシステム（予約システムなど）から、LINEの連絡を転送してもらっている店か（2026-12-28）。
+ * 計測だけのモード・鍵（Channel secret／トークン）なし・転送を一度でも受け取った、がそろったときだけ。
+ * この店に鍵を入れるとお客様への返事が二重になるので、「つなぐ」を案内してはいけない。
+ */
+function isForwarded(tenant) {
+  const s = tenantmod.resolveSettings(tenant);
+  return !!tenant.silent_mode && !s.line.channelSecret && !s.line.channelAccessToken && !!tenant.webhook_last_at;
+}
+
+/** LINE側のWebhookの送り先が、このお店のKeiroか（独自ドメインの住所も含めて見る）。 */
+function isOwnWebhook(endpoint, tenant) {
+  if (!endpoint || !tenant.webhook_token) return false;
+  return [config.baseUrl, ...config.altBaseUrls].some((b) => endpoint === `${b}/webhook/${tenant.webhook_token}`);
+}
+
+/**
  * Webhookの送り先をKeiroに切り替える。切り替える前の値は tenants.line_webhook_prev_url に残す（戻すため）。
  * すでにKeiroを向いていれば何もしない。
  */
@@ -146,4 +163,4 @@ async function processTokenRenewals(db, opts = {}) {
   return { checked: rows.length, renewed, failed };
 }
 
-module.exports = { issueForTenant, processTokenRenewals, connect, health, switchWebhook, RENEW_BEFORE_MS };
+module.exports = { issueForTenant, processTokenRenewals, connect, health, isForwarded, isOwnWebhook, switchWebhook, RENEW_BEFORE_MS };

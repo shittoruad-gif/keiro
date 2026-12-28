@@ -2294,13 +2294,12 @@ ${body}
       const w = await require('./line').getWebhookEndpoint(settings.line.channelAccessToken);
       if (w.ok) { webhookEndpoint = w.endpoint || ''; webhookActive = w.active; }
     }
-    const myWebhook = `${config.baseUrl}/webhook/${req.tenant.webhook_token}`;
     res.json({
       channel_id: req.tenant.line_channel_id || null,
       token_auto: !!req.tenant.line_token_auto,
       token_expires_at: req.tenant.line_token_expires_at || null,
       webhook_endpoint: webhookEndpoint,
-      webhook_points_here: webhookEndpoint === null ? null : webhookEndpoint === myWebhook,
+      webhook_points_here: webhookEndpoint === null ? null : linetoken.isOwnWebhook(webhookEndpoint, req.tenant),
       webhook_active: webhookActive,
       secret_set: secretSet,
       token_set: tokenSet,
@@ -3626,7 +3625,7 @@ ${body}
     const myWebhook = `${config.baseUrl}/webhook/${t.webhook_token}`;
     res.json(Object.assign({}, h, {
       name: t.name, token_valid: tokenValid, bot, webhook, my_webhook: myWebhook,
-      webhook_points_here: webhook ? webhook.endpoint === myWebhook : null,
+      webhook_points_here: webhook ? linetoken.isOwnWebhook(webhook.endpoint, t) : null,
       webhook_prev_url: t.line_webhook_prev_url != null ? t.line_webhook_prev_url : null, webhook_last_at: t.webhook_last_at || null,
     }));
   });

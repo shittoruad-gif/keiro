@@ -3353,6 +3353,37 @@ await check('coach: Webhookがよそ → 切り替え（確認つき）／オフ
   assert.ok(r.items.find((i) => i.key === 'quota').level === 'warn', '残り通数が少ない');
 });
 
+await check('coach: 転送で届いている店（計測だけ・鍵なし）には「つなぐ」や送信の設定を案内しない／鍵なしでも転送が無い店・通常の店は今までどおり', async () => {
+  const db = freshDb();
+  const now = Date.now();
+  const set = (silent, at) => db.prepare('UPDATE tenants SET silent_mode = ?, webhook_last_at = ? WHERE id = ?').run(silent, at, TENANT);
+  const lc = (r) => r.items.find((i) => i.key === 'line_connect');
+  db.prepare("INSERT INTO inbox_messages (id, tenant_id, line_user_id, direction, text, created_at) VALUES ('im_fw', ?, 'U1', 'in', 'x', ?)").run(TENANT, now - 1000);
+  set(1, now - 1000);
+  let r = await coach.diagnose(db, { id: TENANT });
+  assert.strictEqual(lc(r).level, 'ok'); assert.ok(!lc(r).fix);
+  assert.ok(!r.items.some((i) => ['webhook', 'starter', 'placeholder', 'richmenu', 'inbox', 'quota'].includes(i.key)));
+  assert.ok(!r.items.some((i) => i.fix && i.fix.target === '#wizard'));
+  set(1, now - 20 * 86400000);
+  r = await coach.diagnose(db, { id: TENANT });
+  assert.strictEqual(lc(r).level, 'warn'); assert.ok(!lc(r).fix);
+  set(1, null);
+  assert.strictEqual(lc(await coach.diagnose(db, { id: TENANT })).level, 'todo', '転送が一度も無い');
+  set(0, now - 1000);
+  assert.strictEqual(lc(await coach.diagnose(db, { id: TENANT })).level, 'todo', '計測だけのモードではない');
+});
+
+await check('coach: 独自ドメインの住所を向いたWebhookも、Keiroに届いていると見る（他店の合言葉・知らない住所は見ない）', async () => {
+  const db = freshDb();
+  const t = db.prepare('SELECT * FROM tenants WHERE id = ?').get(TENANT);
+  const alt = require('../src/config').altBaseUrls[0];
+  assert.strictEqual(linetoken.isOwnWebhook(`${alt}/webhook/${t.webhook_token}`, t), true);
+  assert.strictEqual(linetoken.isOwnWebhook(`${require('../src/config').baseUrl}/webhook/${t.webhook_token}`, t), true);
+  assert.strictEqual(linetoken.isOwnWebhook(`${alt}/webhook/other`, t), false);
+  assert.strictEqual(linetoken.isOwnWebhook(`https://old.example/webhook/${t.webhook_token}`, t), false);
+  assert.strictEqual(linetoken.isOwnWebhook('', t), false);
+});
+
 await check('coach: テンプレートの「（ご予約URL）」などの書きかけを、場所つきで見つける', async () => {
   const db = freshDb();
   presets.applyPreset(db, { id: TENANT }, 'seitai');

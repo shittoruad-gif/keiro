@@ -21,6 +21,9 @@ const config = {
   port: int(process.env.PORT, 3000),
   baseUrl: (process.env.BASE_URL || `http://localhost:${int(process.env.PORT, 3000)}`).replace(/\/+$/, ''),
 
+  // baseUrl のほかに、同じKeiroへ届く別の住所（お店の独自ドメイン）。LINE側のWebhookがここを向いていても「Keiroに届いている」と見る。
+  altBaseUrls: (process.env.KEIRO_ALT_BASE_URLS || 'https://line.moveact.net').split(',').map((u) => u.trim().replace(/\/+$/, '')).filter(Boolean),
+
   adminUser: process.env.ADMIN_USER || 'admin',
   adminPass: process.env.ADMIN_PASS || 'admin',
 
