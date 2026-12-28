@@ -4,6 +4,7 @@ process.env.TERMS_REQUIRED_FROM = '2020-01-01';
 process.env.UNIVAPAY_WEBHOOK_SECRET = 'test-hook-secret';
 process.env.UNIVAPAY_LINK_URL_BUILD = 'https://example.test/build';
 process.env.UNIVAPAY_LINK_URL_PRO_NOW = 'https://example.test/now';
+process.env.UNIVAPAY_LINK_URL_PRO = 'https://example.test/pro14';
 process.env.UNIVAPAY_LINK_URL_LIGHT_NOW = 'https://example.test/light';
 const assert = require('assert');
 const mails = [];
@@ -89,9 +90,13 @@ const authmod = require('../src/auth');
   assert.strictEqual((await post('/auth/signup', { email: 'k@test.example', password: 'pass12345', name: 'K', agree: true, course: 'keiro', terms_version: sum.version })).status, 201);
   const ck = await login('k@test.example');
   b = await bill(ck);
-  assert.strictEqual(b.active, false); assert.strictEqual(b.univapay.link_url, 'https://example.test/now');
+  assert.ok(b.in_trial && Math.abs(b.trial_ends_at - Date.now() - 14 * DAY) < 60000, '最初からKeiroは申込日から14日間無料（2026-12-28）');
+  assert.strictEqual(b.univapay.link_url, 'https://example.test/pro14', '無料の間のカード登録は14日後課金のリンク');
+  // 無料期間が終わったあとにカードを登録する人は当日課金
+  db.prepare('UPDATE tenants SET trial_ends_at = ? WHERE id = ?').run(Date.now() - 1000, idOf('k@test.example'));
+  assert.strictEqual((await bill(ck)).univapay.link_url, 'https://example.test/now', '無料期間の終了後は当日課金のリンク');
+  db.prepare('UPDATE tenants SET trial_ends_at = ? WHERE id = ?').run(Date.now() + 4 * DAY, idOf('k@test.example'));
   await hook({ event: 'subscription_payment', data: { id: 's2', status: 'current', amount: 9800, metadata: { email: 'k@test.example' } } });
-  assert.strictEqual((await bill(ck)).in_trial, false, '最初からKeiroの方に無料期間は付かない');
   await hook({ event: 'charge_finished', data: { id: 'ch3', subscription_id: 's2', status: 'successful', charged_amount: 9800 } });
   assert.strictEqual((await bill(ck)).status, 'active');
 
@@ -125,7 +130,7 @@ const authmod = require('../src/auth');
   assert.deepStrictEqual(stopped, ['s2'], '6回目のあとに止める');
   b = await bill(ck);
   assert.ok(b.canceled && b.active && !b.cancel_pending && b.paid_until > Date.now() + 27 * DAY, '支払い済みの期間は使える');
-  db.prepare('UPDATE tenants SET paid_until = ? WHERE id = ?').run(Date.now() - 1, kid);
+  db.prepare('UPDATE tenants SET paid_until = ?, trial_ends_at = ? WHERE id = ?').run(Date.now() - 1, Date.now() - 1, kid); // 6か月後なので無料期間もとうに終わっている
   assert.strictEqual(billingmod.isMeasurementActive(db, ten(kid)), false, '期間が過ぎたら止まる');
   assert.ok(mails.some((m) => m.to === 'k@test.example' && /解約の手続きが完了/.test(m.subject)));
 

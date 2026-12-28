@@ -1591,9 +1591,10 @@ ${body}
         // 間に一時停止する隙間を無くす（＝実質「カード登録から◯日」で課金開始に揃う）。
         //   繰り延べ日数: プロ＋パスコード適用(LINE構築客)=30日 / それ以外(ライト・通常プロ)=14日
         if (!existing) {
-          //   2026-12 からのお申し込み: LINE構築=30日 / 最初からKeiro=無料期間なし（当日から月額）
+          //   2026-12 からのお申し込み: LINE構築=30日 / 最初からKeiro=14日（2026-12-28 全員14日間無料に戻した）/ ライト=なし
           const deferralDays = tenant.course === 'build' ? 30
-            : (tenant.course === 'keiro' || tenant.course === 'light') ? 0
+            : tenant.course === 'keiro' ? codes.keiroFreeDays(db, tenant) // 14日（30日のパスコードつきは30日）
+            : tenant.course === 'light' ? 0
             : (tenant.plan === 'pro' && tenant.code_redeemed) ? 30 : 14;
           const alignedEnd = Date.now() + deferralDays * 24 * 3600 * 1000;
           if ((tenant.trial_ends_at || 0) < alignedEnd) {
@@ -1823,6 +1824,9 @@ ${body}
           } else {
             const rule = autoreply.findRule(db, tenant.id, ev.message.text, lineUserId);
             const reply = rule ? rule.reply_text : null;
+            // 店頭QRなどの言葉（完全一致）で目印を付ける。失敗しても返事は止めない
+            try { if (autoreply.applyTag(db, tenant.id, lineUserId, rule)) logger.info('autoreply tag added', { tenant_id: tenant.id, rule_id: rule.id }); }
+            catch (e) { logger.error('autoreply tag error', { err: String((e && e.message) || e) }); }
             if (reply) {
               // {name}/{form:ID}/{url:ID} の差し込み（友だち別のフォームURL等）に対応
               let text = reply;
@@ -2362,6 +2366,10 @@ ${body}
     const firstPayment = !billing.latestSubscription(db, req.tenant.id);
     if (course) {
       linkUrl = (course === 'build' && firstPayment) ? config.univapay.linkUrlBuild
+        // 最初からKeiro・無料期間中・初めての支払い → 14日後に初回の請求（30日のパスコードつきは30日後）。
+        // 無料期間が終わったあと・解約後の再開・店舗の追加は当日課金。リンク未設定なら当日課金のまま
+        : (course === 'keiro' && firstPayment && st.inTrial && codes.keiroFreeDays(db, req.tenant) === 30 && config.univapay.linkUrlPro30) ? config.univapay.linkUrlPro30
+        : (course === 'keiro' && firstPayment && st.inTrial && config.univapay.linkUrlPro) ? config.univapay.linkUrlPro
         : (course === 'light' && pi.key === 'light') ? config.univapay.linkUrlLightNow
         : config.univapay.linkUrlProNow;
     } else if (st.inTrial) {
@@ -2436,7 +2444,7 @@ ${body}
     const count = myStores(req.tenant).length;
     if (count >= MAX_STORES_PER_OWNER) return res.status(400).json({ error: `店舗数の上限（${MAX_STORES_PER_OWNER}店舗）に達しています。運営までご相談ください。` });
     const t = tenantmod.createStore(db, req.tenant, name);
-    terms.setCourse(db, t.id, 'keiro'); // 店舗の追加は最初からKeiro（30日無料は最初のLINE構築の1回だけ）
+    terms.setCourse(db, t.id, 'keiro', Date.now(), { free: false }); // 店舗の追加は最初からKeiro。無料期間は付けない（規約 第4条：無料期間は最初の1回だけ）
     logger.info('store created', { owner: req.tenant.id, new_tenant: t.id, name });
     res.status(201).json({ ok: true, id: t.id, name: t.name });
   });

@@ -95,4 +95,15 @@ function redeemCode(db, tenant, codeStr) {
   return { ok: true, plan: newPlan, trialDays: row.trial_days, trialEndsAt };
 }
 
-module.exports = { genCode, createCode, listCodes, setActive, redeemCode };
+/**
+ * 「Keiroではじめる」の店舗の、初めてのカード登録から最初の請求までの日数。
+ * ふつうは14日（全員14日間無料・2026-12-28）。30日のパスコードが入っている店舗だけ30日。
+ * カード登録のリンク（14日後課金・30日後課金）と、無料期間の合わせ先を同じにするために使う。
+ */
+function keiroFreeDays(db, tenant) {
+  if (!tenant || tenant.course !== 'keiro') return 0;
+  const row = tenant.code_redeemed ? db.prepare('SELECT trial_days FROM access_codes WHERE code = ?').get(tenant.code_redeemed) : null;
+  return row && row.trial_days === 30 ? 30 : 14;
+}
+
+module.exports = { genCode, createCode, listCodes, setActive, redeemCode, keiroFreeDays };

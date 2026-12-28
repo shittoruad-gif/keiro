@@ -931,6 +931,24 @@ console.log('— 友だち管理 / 配信 / 自動応答 —');
   assert.strictEqual(autoreply.findReply(db, TENANT, 'こんにちは'), null);
 });
 
+  await check('autoreply: 完全一致の言葉で目印を付ける（含む・他店・友だち以外には付けない）', () => {
+  const db = freshDb();
+  const friendsMod = require('../src/friends');
+  friendsMod.upsertFollow(db, { tenantId: TENANT, lineUserId: 'Uvisit1' });
+  const exact = autoreply.createRule(db, TENANT, { keyword: '来店しました', match_type: 'exact', reply_text: 'ありがとうございます', add_tag: ' 来店済み,\n' });
+  assert.strictEqual(exact.add_tag, '来店済み', 'カンマ・改行は外す');
+  const loose = autoreply.createRule(db, TENANT, { keyword: '相談', match_type: 'contains', reply_text: 'どうぞ', add_tag: '相談' });
+  const tagsOf = (u) => db.prepare('SELECT tags FROM friends WHERE tenant_id=? AND line_user_id=?').get(TENANT, u).tags || '';
+  assert.strictEqual(autoreply.applyTag(db, TENANT, 'Uvisit1', autoreply.findRule(db, TENANT, '来店しました', 'Uvisit1')), true);
+  assert.ok(tagsOf('Uvisit1').split(',').includes('来店済み'));
+  assert.strictEqual(autoreply.applyTag(db, TENANT, 'Uvisit1', exact), false, '2回目は付け直さない');
+  assert.strictEqual(autoreply.applyTag(db, TENANT, 'Uvisit1', loose), false, '含むのルールでは付けない');
+  assert.ok(!tagsOf('Uvisit1').includes('相談'));
+  assert.strictEqual(autoreply.applyTag(db, TENANT, 'Unobody', exact), false, '友だちの記録が無ければ何もしない');
+  assert.strictEqual(autoreply.applyTag(db, 'tnt_other', 'Uvisit1', exact), false, '他店の友だちには付けない');
+});
+
+
 console.log('— リッチメニュー —');
 
 // 33) テンプレのセルがサイズ内に収まる

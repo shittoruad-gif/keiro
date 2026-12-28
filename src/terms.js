@@ -10,20 +10,21 @@ const fs = require('fs');
 const path = require('path');
 const config = require('./config');
 
-const TERMS_VERSION = '2026-12-23';
+const TERMS_VERSION = '2026-12-28';
 const LEGAL = path.join(__dirname, '..', 'public', 'legal');
 const TERMS_FILE = path.join(LEGAL, 'terms.html');
 
 // 申し込みの種類（2026-12-23 三上様）。
-//   keiro … 最初からKeiro。申し込んだ日から月額9,800円。構築代は無料
+//   keiro … 最初からKeiro。申し込んだ日から14日間無料（2026-12-28 三上様「全員14日間無料に戻して」）。そのあと月額9,800円。構築代は無料
 //   light … ライト。専用URL（/signup?course=light）でご案内した方だけ。当日から月額4,980円・最低6か月。条件は利用規約＋特約（terms-light.html）
 //   build … LINE構築。申込時に16,500円。Keiroが30日間無料で付き、31日目から月額9,800円（解約の連絡がなければ）
 const COURSES = {
   keiro: {
     name: 'Keiroではじめる',
-    price: '月額9,800円（税込）・構築代は無料・最低6か月',
+    price: '月額9,800円（税込）・最初の14日間は無料・構築代は無料・最低6か月',
     summary: [
-      'お申し込みの日に最初の月額9,800円（税込・1店舗あたり）をお支払いいただき、以後、毎月自動でお支払いが続きます。',
+      'お申し込みの日から14日間は無料で使えます（最初のお申し込みの1回だけ）。',
+      '無料の間にクレジットカードを登録すると、登録の日の14日後に最初の月額9,800円（税込・1店舗あたり）のお支払いがあり、以後、毎月自動でお支払いが続きます。それまでに解約すれば、料金はかかりません。',
       '公式LINEの構築代は無料です（1店舗につき1回）。',
       '最低ご利用期間は6か月（月額のお支払い6回）です。途中で解約を申し込まれた場合は、6回目のお支払いのあとに自動で終わります。違約金はありません。',
       '納品後の修正は、1店舗につき月3回まで無料です。4回目からは有料で、先に見積りをお出しします。',
@@ -110,13 +111,19 @@ function receiptText(tenant, row) {
   );
 }
 
+/** 「Keiroではじめる」の無料期間（日）。カード登録のリンク（UNIVAPAY_LINK_URL_PRO＝14日後に初回の請求）と同じ日数にしておく */
+const KEIRO_FREE_DAYS = 14;
+
 /**
- * 申し込みの種類を店舗に付ける。無料期間は「LINE構築」の支払いを受けたときに30日を付けるので、ここでは付けない。
+ * 申し込みの種類を店舗に付ける。
+ * 「Keiroではじめる」は、この時点から14日間の無料期間を付ける（free:false＝店舗の追加などでは付けない）。
+ * 「LINE構築」の30日は支払いを受けたときに付けるので、ここでは付けない。
  * パスコードなどで既に無料期間がある店舗の期間は縮めない。
  */
-function setCourse(db, tenantId, course, now = Date.now()) {
-  db.prepare('UPDATE tenants SET course = ?, trial_ends_at = COALESCE(trial_ends_at, ?), updated_at = ? WHERE id = ?').run(course, now, now, tenantId);
+function setCourse(db, tenantId, course, now = Date.now(), { free = true } = {}) {
+  const end = (course === 'keiro' && free) ? now + KEIRO_FREE_DAYS * 86400000 : now;
+  db.prepare('UPDATE tenants SET course = ?, trial_ends_at = COALESCE(trial_ends_at, ?), updated_at = ? WHERE id = ?').run(course, end, now, tenantId);
   if (course === 'light') db.prepare("UPDATE tenants SET plan = 'light' WHERE id = ?").run(tenantId);
 }
 
-module.exports = { TERMS_VERSION, COURSES, isCourse, isClosed, summaryFor, publicInfo, setCourse, termsHash, latest, record, needsAcceptance, receiptText };
+module.exports = { TERMS_VERSION, KEIRO_FREE_DAYS, COURSES, isCourse, isClosed, summaryFor, publicInfo, setCourse, termsHash, latest, record, needsAcceptance, receiptText };
