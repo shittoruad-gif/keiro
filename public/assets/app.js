@@ -304,21 +304,55 @@ function subscribeButton(b) {
   btn.addEventListener('click', () => startSubscribe(b));
   wrap.appendChild(btn);
   if (b.univapay && b.univapay.checkout_enabled) {
-    const email = ME && ME.email;
     wrap.appendChild(el('div', {
       style: 'font-size:12px;color:#6b7785',
-      text: email ? `お手続きの際は、このアプリの登録メールアドレス（${email}）を決済画面でも入力してください。` : 'お手続きの際は、このアプリの登録メールアドレスを決済画面でも入力してください。',
+      text: '次の画面で、決済画面で使うメールアドレスを確かめてからお支払いへ進みます。',
     }));
   }
   return wrap;
 }
 
-function startSubscribe(b) {
+// お支払いへ進む前に、決済画面で使うメールアドレスを確かめる画面を1枚はさむ。
+// （決済の知らせはメールアドレスでお店を見分ける。違うアドレスだと、お支払い済みなのに反映されない）
+// 決済画面は今までどおり別のタブで開く。onOpened は開いたあとに呼ぶ
+function startSubscribe(b, onOpened) {
   if (!b.univapay || !b.univapay.checkout_enabled || !b.univapay.link_url) {
     alert('決済の準備中です。運営にお問い合わせください。');
     return;
   }
-  window.open(b.univapay.link_url, '_blank', 'noopener');
+  const email = (ME && ME.email) || '';
+  const prefilled = !!b.univapay.email_prefilled;
+  const old = document.getElementById('checkout-email-confirm');
+  if (old) old.remove();
+  const overlay = el('div', { id: 'checkout-email-confirm', style: 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:3100;display:flex;align-items:center;justify-content:center;padding:16px' });
+  const box = el('div', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'checkout-email-title', style: 'background:#fff;border-radius:14px;padding:24px;max-width:460px;width:100%;max-height:90vh;overflow:auto;box-sizing:border-box' });
+  const close = () => overlay.remove();
+  const mail = el('div', { id: 'checkout-email-value', text: email || '（登録メールアドレスを読み込めませんでした）', style: 'font-size:20px;font-weight:800;line-height:1.5;overflow-wrap:anywhere;word-break:break-all;padding:12px 14px;border:2px solid #0f7a6b;border-radius:10px;background:#f2faf8;color:#0b5a4f;margin:0 0 8px' });
+  const copied = el('span', { style: 'font-size:13px;color:#0b5a4f;margin-left:8px', text: '' });
+  const copy = el('button', { type: 'button', class: 'ghost', text: 'メールアドレスをコピー' });
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(email); copied.textContent = 'コピーしました'; }
+    catch (e) { copied.textContent = 'コピーできませんでした。上のアドレスを長押しして写してください'; }
+  });
+  const go = el('button', { type: 'button', text: '確認しました。支払いへ進む', style: 'width:100%;margin-top:16px' });
+  const back = el('button', { type: 'button', class: 'ghost', text: '戻る', style: 'width:100%;margin-top:8px' });
+  go.addEventListener('click', () => {
+    window.open(b.univapay.link_url, '_blank', 'noopener');
+    close();
+    if (typeof onOpened === 'function') onOpened();
+  });
+  back.addEventListener('click', close);
+  box.append(
+    el('h2', { id: 'checkout-email-title', text: '決済画面で使うメールアドレス', style: 'margin:0 0 10px;font-size:18px' }),
+    el('p', { style: 'margin:0 0 12px;font-size:14px;line-height:1.7', text: prefilled
+      ? '決済画面のメールアドレス欄に、下のアドレスが最初から入っています。書き換えずに、そのままお進みください。'
+      : '決済画面のメールアドレス欄に、下のアドレスを入力してください。' }),
+    mail,
+    el('div', { style: 'display:flex;align-items:center;flex-wrap:wrap;gap:4px' }, email ? [copy, copied] : []),
+    el('p', { style: 'margin:12px 0 0;font-size:13px;line-height:1.7;color:#42505e', text: '違うメールアドレスでお支払いになると、どのお店のお支払いかを確認できず、反映までお時間をいただきます。' }),
+    go, back);
+  overlay.appendChild(box); document.body.appendChild(overlay);
+  go.focus();
 }
 
 // 新規登録の直後に出す「次はお支払い」の画面。閉じたら resolve する（支払いが済んでいる・要らない方には出さない）
@@ -333,14 +367,14 @@ async function showPayGate() {
     const go = el('button', { type: 'button', text: b.course === 'build' ? '初回16,500円のお支払いへ進む' : `最初の月額${fmtInt(b.plan.amount)}円のお支払いへ進む`, style: 'width:100%' });
     const later = el('button', { type: 'button', class: 'ghost', text: 'あとで支払う', style: 'width:100%;margin-top:8px' });
     const note = el('p', { style: 'margin:12px 0 0;font-size:13px', text: '' });
-    go.addEventListener('click', () => { startSubscribe(b); note.textContent = 'お支払いの画面を別のタブで開きました。お支払いが済んだら、この画面を閉じてください。'; later.textContent = '閉じる'; });
+    go.addEventListener('click', () => startSubscribe(b, () => { note.textContent = 'お支払いの画面を別のタブで開きました。お支払いが済んだら、この画面を閉じてください。'; later.textContent = '閉じる'; }));
     later.addEventListener('click', close);
     box.append(
       el('h2', { text: '登録できました。次はお支払いです', style: 'margin:0 0 10px;font-size:18px' }),
       el('p', { style: 'margin:0 0 10px;font-size:14px', text: b.course === 'build'
         ? 'お支払いの日から30日間、Keiroを無料で使えます。31日目から月額9,800円（税込）が自動で始まります。'
         : 'お支払いが済むと、計測と配信が始まります。以後、毎月自動でお支払いが続きます（最低6か月）。' }),
-      el('p', { style: 'margin:0 0 14px;font-size:14px', text: `お支払いの画面では、登録と同じメールアドレス（${(ME && ME.email) || ''}）を入れてください。違うアドレスだと、お支払いを確認できません。` }),
+      el('p', { style: 'margin:0 0 14px;font-size:14px', text: '次の画面で、決済画面で使うメールアドレスを確かめてからお支払いへ進みます。' }),
       go, later, note);
     overlay.appendChild(box); document.body.appendChild(overlay);
   });

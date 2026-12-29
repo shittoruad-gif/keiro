@@ -2353,7 +2353,7 @@ ${body}
   });
 
   // ---- 課金（テナント） ----
-  api.get('/billing/status', (req, res) => {
+  api.get('/billing/status', async (req, res) => {
     const st = billing.subscriptionState(db, req.tenant);
     const pi = billing.planInfo(req.tenant);
     // 決済リンクの選択:
@@ -2384,6 +2384,14 @@ ${body}
     // 永年無料（社内・特別付与）: 無料期間の残りが極端に長ければカード登録不要の永年扱い。
     // 閾値は約8年（3000日）。10年(3650日)コードの適用直後に境界割れで永年判定を外さないため。
     const permanent = st.inTrial && (st.trialEndsAt - Date.now()) > 3000 * 24 * 3600 * 1000;
+    // 決済画面のメールアドレス欄に、登録メールアドレスを最初から入れたURLにする（Webhookはメールでお店を見分けるため）。
+    // 調べられないときは、もとのリンクのまま返す（決済は止めない）。記録にメールとURLのパラメータは出さない
+    let checkout = { url: linkUrl || null, emailPrefilled: false };
+    if (linkUrl) {
+      try {
+        checkout = await require('./checkoutUrl').buildCheckoutUrl(linkUrl, req.tenant.email, { warn: (m, x) => logger.warn(m, x) });
+      } catch (e) { logger.warn('checkout link: 事前入力のURLを作れませんでした', { err: String((e && e.name) || 'error') }); }
+    }
     res.json({
       status: st.status, active: st.active, in_trial: st.inTrial, trial_ends_at: st.trialEndsAt,
       permanent, course, first_payment: firstPayment, cancel_remaining: cancel.remainingPayments(db, req.tenant),
@@ -2392,7 +2400,7 @@ ${body}
       plan: { name: pi.name, amount: pi.amount, currency: config.univapay.currency, interval: 'month' },
       code_redeemed: !!req.tenant.code_redeemed,
       card_registered: !!billing.latestSubscription(db, req.tenant.id), // Webhook受信済み=カード登録済み
-      univapay: { checkout_enabled: !!linkUrl, link_url: linkUrl || null },
+      univapay: { checkout_enabled: !!linkUrl, link_url: checkout.url || null, email_prefilled: checkout.emailPrefilled },
     });
   });
 

@@ -12,6 +12,7 @@
     "test:reports": "node scripts/test-client-reports.js",
     "test:tickets": "node scripts/test-tickets.js",
     "test:diagnosis": "node scripts/test-diagnosis.js",
+    "test:checkout": "node scripts/test-checkout-url.js",
     "backup": "node scripts/backup.js"
   },
   "engines": {
