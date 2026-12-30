@@ -987,8 +987,18 @@ console.log('— 友だち管理 / 配信 / 自動応答 —');
     await fetch(`${S}/slots`, form({ ymd: days[6].ymd, time: '9:00', close: '1' })); assert.strictEqual(slots.openDays(db, F(), field)[6].times[0].blocked, true);
     sent.length = 0;
     await Promise.all([0, 1].map(() => fetch(`${S}/answers/${b.answer_id}/confirm`, form({}))));
+    const rem = () => db.prepare("SELECT base_date d, base_time t FROM reminder_enrollments WHERE answer_id=? AND status='active'").all(b.answer_id);
+    assert.deepStrictEqual(rem(), [{ d: D.ymd, t: '09:00' }], '確定で前日のお知らせが入る');
     assert.strictEqual(sent.length, 1, '確定の知らせは1通だけ'); assert.ok(sent[0].uid === 'Ub' && sent[0].text.includes(v));
     await fetch(`${S}/answers/${b.answer_id}/cancel`, form({ notify: '1' })); assert.ok(/キャンセル/.test(sent[1].text) && !/受け取り/.test(sent[1].text));
+    assert.strictEqual(rem().length, 0, 'キャンセルで前日のお知らせが止まる');
+    { // 当日に確定しても「明日は」は送らない・変更で日時が移る
+      const reminders = require('../src/reminders'); const o = db.prepare("SELECT id, slot_ymd y FROM form_answers WHERE line_user_id='Ua' AND slot_ymd=?").get(days[3].ymd);
+      db.prepare('UPDATE form_answers SET confirmed_at=1 WHERE id=?').run(o.id); const [y, m, d] = o.y.split('-').map(Number); const at = new Date(y, m - 1, d, 8).getTime();
+      const got = []; const sender = async (t, u, x) => { got.push(x); return { ok: true }; };
+      reminders.syncForAnswer(db, TENANT, o.id, at); await reminders.processDueReminders(db, { now: new Date(at), sender }); assert.strictEqual(got.length, 0);
+      reminders.syncForAnswer(db, TENANT, o.id); await reminders.processDueReminders(db, { now: new Date(y, m - 1, d - 1, 18, 1), sender }); assert.strictEqual(got.length, 1);
+    }
     put('Uc', v, '<img src=x>'); await fetch(`${S}/answers/${b.answer_id}/uncancel`, form({}));
     assert.ok(db.prepare('SELECT cancelled_at c FROM form_answers WHERE id=?').get(b.answer_id).c, '埋まった枠へは戻せない');
     const html = await (await fetch(S, { headers: { cookie: ck } })).text();

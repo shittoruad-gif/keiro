@@ -967,6 +967,7 @@ ${body}
     const hit = db.prepare('UPDATE form_answers SET confirmed_at = ? WHERE id = ? AND tenant_id = ? AND confirmed_at IS NULL AND cancelled_at IS NULL').run(now, row.id, ctx.t.id).changes;
     if (!hit) return res.redirect(303, base);
     require('./reservations').logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'confirm', at: now, req });
+    require('./reminders').syncForAnswer(db, ctx.t.id, row.id);
     let sent = 0;
     try {
       const token = tenantmod.resolveSettings(ctx.t).line.channelAccessToken;
@@ -1069,6 +1070,7 @@ ${body}
     const now = Date.now();
     const changed = rsv.markCancelled(db, ctx.t.id, row.id, now);
     if (changed) rsv.logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'cancel', at: now, req });
+    if (changed && ctx.data.slot) require('./reminders').syncForAnswer(db, ctx.t.id, row.id);
     let notified = 0;
     if (changed && req.body && req.body.notify && row.lineUserId) {
       try {
@@ -1096,6 +1098,7 @@ ${body}
     }
     if (require('./reservations').unmarkCancelled(db, ctx.t.id, row.id) && row.cancelledAt) {
       require('./reservations').logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'uncancel', req });
+      if (ctx.data.slot) require('./reminders').syncForAnswer(db, ctx.t.id, row.id);
       watch.raiseLater(db, { tenantId: ctx.t.id, kind: 'undo', key: `undo:uncancel:${row.id}:${row.cancelledAt}`, title: 'キャンセルが取り消されました（押し間違いの可能性）',
         lines: [`受付番号：${row.no}`, `キャンセルにした時刻：${watch.jst(row.cancelledAt)}`, `取り消した方：${req.staffDevice ? req.staffDevice.name : '—'}`, 'キャンセルのLINEがお客様に届いていた場合は、お店から一言が要ります。'] });
     }
@@ -1134,6 +1137,7 @@ ${body}
     { // 履歴の時刻は、変更の記録（form_answer_changes）と同じにする
       const c = db.prepare('SELECT MAX(changed_at) t FROM form_answer_changes WHERE answer_id = ?').get(req.params.answerId);
       rsv.logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: req.params.answerId, action: 'edit', at: (c && c.t) || Date.now(), req });
+      if (ctx.data.slot) require('./reminders').syncForAnswer(db, ctx.t.id, req.params.answerId);
     }
     let notified = 0;
     if (req.body && req.body.notify && result.row.lineUserId) {
@@ -1986,7 +1990,10 @@ ${body}
       // 自己申告フロー（新規/通院中の分岐）が有効なら、あいさつに続けて質問を送る
       try {
         const flow = identify.getActiveFollowFlow(db, tenant.id);
-        if (flow) {
+        const entry = db.prepare('SELECT l.skip_question s FROM follows f JOIN clicks c ON c.id = f.click_id JOIN links l ON l.id = c.link_id WHERE f.id = ? AND l.tenant_id = ?').get(followId, tenant.id);
+        if (flow && entry && entry.s) { // この入口の方には質問しない（後からの聞き直しもしない）
+          db.prepare('UPDATE friends SET identified_at = COALESCE(identified_at, ?) WHERE tenant_id = ? AND line_user_id = ?').run(Date.now(), tenant.id, lineUserId);
+        } else if (flow) {
           pendingIdentify.push({ userId: lineUserId, flow });
           identify.markAsked(db, tenant.id, lineUserId); // 質問回数を記録（見逃し救済の起点）
         }
@@ -2297,10 +2304,10 @@ ${body}
     }
     const id = newId('lnk');
     db.prepare(
-      `INSERT INTO links (id, tenant_id, name, oa_add_url, media, campaign, creative, add_tag, greeting_text, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO links (id, tenant_id, name, oa_add_url, media, campaign, creative, add_tag, greeting_text, skip_question, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(id, req.tenant.id, String(b.name), String(b.oa_add_url),
-      b.media ? String(b.media) : null, b.campaign ? String(b.campaign) : null, b.creative ? String(b.creative) : null, friends.cleanTag(b.add_tag), String(b.greeting_text || '').trim().slice(0, 2000) || null, Date.now());
+      b.media ? String(b.media) : null, b.campaign ? String(b.campaign) : null, b.creative ? String(b.creative) : null, friends.cleanTag(b.add_tag), String(b.greeting_text || '').trim().slice(0, 2000) || null, b.skip_question ? 1 : 0, Date.now());
     res.status(201).json({ id, track_url: `${config.baseUrl}/c/${id}`, add_tag: friends.cleanTag(b.add_tag) });
   });
 
@@ -2851,6 +2858,7 @@ ${body}
       ...(b.trigger_type !== undefined ? { triggerType: b.trigger_type } : {}),
       ...(b.trigger_keyword !== undefined ? { triggerKeyword: b.trigger_keyword } : {}),
       ...(b.active !== undefined ? { active: b.active } : {}),
+      ...(b.new_only !== undefined ? { newOnly: b.new_only } : {}),
       ...(b.message_type !== undefined ? { messageType: b.message_type } : {}),
       ...(b.alt_text !== undefined ? { altText: b.alt_text } : {}),
       ...(b.image_url !== undefined ? { imageUrl: b.image_url } : {}),

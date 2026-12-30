@@ -61,6 +61,7 @@ function updateFlow(db, tenantId, id, fields) {
   if ('messageType' in fields) { sets.push('message_type = ?'); vals.push(MSG_TYPES.has(fields.messageType) ? fields.messageType : 'quick'); }
   if ('altText' in fields) { sets.push('alt_text = ?'); vals.push(fields.altText ? String(fields.altText).slice(0, 400) : null); }
   if ('imageUrl' in fields) { sets.push('image_url = ?'); vals.push(fields.imageUrl ? String(fields.imageUrl).trim() : null); }
+  if ('newOnly' in fields) { sets.push('new_only = ?'); vals.push(fields.newOnly ? 1 : 0); }
   if ('active' in fields) { sets.push('active = ?'); vals.push(fields.active ? 1 : 0); }
   if (sets.length) {
     sets.push('updated_at = ?'); vals.push(Date.now(), id);
@@ -330,6 +331,7 @@ function getReaskFlow(db, tenant, lineUserId, now = Date.now()) {
   const fr = db.prepare('SELECT * FROM friends WHERE tenant_id = ? AND line_user_id = ?').get(tenant.id, lineUserId);
   if (!fr || fr.status !== 'active') return null;
   if (fr.identified_at) return null;
+  if (flow.new_only && !fr.identify_ask_count) return null; // 前から友だちの方（追加の時に質問していない方）には出さない
   if (hasFlowTag(flow, fr.tags)) return null; // 旧データ救済: タグ持ち=回答済み扱い
   if ((fr.identify_ask_count || 0) >= REASK_MAX_ASKS) return null;
   if (fr.identify_asked_at && now - fr.identify_asked_at < REASK_INTERVAL_MS) return null;

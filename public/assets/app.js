@@ -1421,7 +1421,7 @@ document.getElementById('link-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target, msg = document.getElementById('link-msg');
   try {
-    const r = await api('/links', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: f.name.value.trim(), oa_add_url: f.oa_add_url.value.trim(), media: f.media.value.trim(), campaign: f.campaign.value.trim(), add_tag: f.add_tag ? f.add_tag.value.trim() : '', greeting_text: f.greeting_text ? f.greeting_text.value.trim() : '' }) });
+    const r = await api('/links', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: f.name.value.trim(), oa_add_url: f.oa_add_url.value.trim(), media: f.media.value.trim(), campaign: f.campaign.value.trim(), add_tag: f.add_tag ? f.add_tag.value.trim() : '', greeting_text: f.greeting_text ? f.greeting_text.value.trim() : '', skip_question: !!(f.skip_question && f.skip_question.checked) }) });
     msg.className = 'msg ok'; msg.textContent = '作成しました: ' + r.track_url; f.reset(); refresh();
   } catch (e) { msg.className = 'msg err'; msg.textContent = '作成に失敗: ' + e.message; }
 });

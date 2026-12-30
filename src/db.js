@@ -608,6 +608,9 @@ function migrate(db) {
   addCol('links', 'add_tag', 'add_tag TEXT');
   // この入口から入った方へのあいさつ文（空なら店舗のあいさつ文）。例：店頭のQRは、すでに来院中の方向けの文
   addCol('links', 'greeting_text', 'greeting_text TEXT');
+  // 1=友だち追加の時に質問した方だけに聞き直す（前から友だちの方には、メッセージが来ても質問を出さない）
+  addCol('bot_flows', 'new_only', 'new_only INTEGER NOT NULL DEFAULT 0');
+  addCol('links', 'skip_question', 'skip_question INTEGER NOT NULL DEFAULT 0'); // 1=この入口の方には、友だち追加時の質問を出さない
   // LINE連携ウィザード: Webhook最終受信時刻（接続確認用）
   addCol('tenants', 'webhook_last_at', 'webhook_last_at INTEGER');
   // 無料期間満了の事前通知メール送信済み時刻（重複送信防止）
@@ -887,6 +890,7 @@ function migrate(db) {
 
   // リマインダ: 基準日の時刻（HH:MM）。予約の「◯時から」を本文に差し込むために保持
   addCol('reminder_enrollments', 'base_time', 'base_time TEXT');
+  addCol('reminder_enrollments', 'answer_id', 'answer_id TEXT'); // 時間枠の予約（slots.js）から入れたお知らせ。予約1件に1つ
 
   // 使い方ツアー（初回チュートリアル）を見終えた時刻。NULLなら初回ログイン時に自動表示
   addCol('tenants', 'tutorial_seen_at', 'tutorial_seen_at INTEGER');

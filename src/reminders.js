@@ -110,7 +110,7 @@ function enroll(db, tenantId, campaignId, lineUserId, baseDate, baseTime) {
   const c = db.prepare('SELECT id FROM reminder_campaigns WHERE id = ? AND tenant_id = ?').get(campaignId, tenantId);
   if (!c) return { error: 'キャンペーンが見つかりません' };
   const existing = db.prepare(
-    "SELECT id FROM reminder_enrollments WHERE campaign_id = ? AND line_user_id = ? AND status = 'active'"
+    "SELECT id FROM reminder_enrollments WHERE campaign_id = ? AND line_user_id = ? AND status = 'active' AND answer_id IS NULL"
   ).get(campaignId, lineUserId);
   if (existing) {
     // 基準日変更＝送信済み記録をリセットして再スケジュール
@@ -124,6 +124,25 @@ function enroll(db, tenantId, campaignId, lineUserId, baseDate, baseTime) {
      VALUES (?, ?, ?, ?, ?, ?, 'active', ?)`
   ).run(id, tenantId, campaignId, lineUserId, baseDate, time, Date.now());
   return { ok: true, id };
+}
+
+/**
+ * 時間枠の予約の状態に、前日のお知らせを合わせる（確定で入れる・変更で日時を移す・キャンセルで止める）。
+ * 送る時刻を過ぎている分は送らない（当日に「明日はご予約の日です」と届かないように）。
+ */
+function syncForAnswer(db, tenantId, answerId, now = Date.now()) {
+  db.prepare("UPDATE reminder_enrollments SET status='stopped' WHERE tenant_id = ? AND answer_id = ? AND status = 'active'").run(tenantId, answerId);
+  const a = db.prepare('SELECT * FROM form_answers WHERE id = ? AND tenant_id = ?').get(answerId, tenantId);
+  if (!a || !a.slot_ymd || !a.line_user_id || !a.confirmed_at || a.cancelled_at) return false;
+  const c = getCampaign(db, tenantId, ensureQuickCampaign(db, tenantId).id);
+  const id = newId('rme');
+  db.prepare(`INSERT INTO reminder_enrollments (id, tenant_id, campaign_id, line_user_id, base_date, base_time, status, created_at, answer_id)
+    VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)`).run(id, tenantId, c.id, a.line_user_id, a.slot_ymd, String(a.slot_time).padStart(5, '0'), now, answerId);
+  const [y, m, d] = a.slot_ymd.split('-').map(Number);
+  for (const s of c.steps) {
+    if (new Date(y, m - 1, d + s.offset_days, s.send_hour).getTime() <= now) db.prepare('INSERT OR IGNORE INTO reminder_sends (id, enrollment_id, step_id, ok, sent_at) VALUES (?, ?, ?, 0, ?)').run(newId('rmd'), id, s.id, now);
+  }
+  return true;
 }
 
 const QUICK_CAMPAIGN_NAME = '予約リマインド（自動）';
@@ -236,6 +255,7 @@ async function processDueReminders(db, opts = {}) {
 }
 
 module.exports = {
+  syncForAnswer,
   listCampaigns, getCampaign, createCampaign, updateCampaign, deleteCampaign,
   setSteps, enroll, stopEnrollment, stopAllForUser, listEnrollments, processDueReminders,
   ensureQuickCampaign, formatBase, QUICK_CAMPAIGN_NAME,
