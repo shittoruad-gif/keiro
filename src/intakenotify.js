@@ -14,7 +14,7 @@
  * 環境変数（未設定なら静かに何もしない。登録の処理は一切止めない）:
  *   INTAKE_NOTIFY_URL    … 例 https://keiyaku.s-toru.com/api/intake-notify
  *   INTAKE_NOTIFY_SECRET … 契約管理と同じ合言葉（リポジトリには書かない）
- *   INTAKE_NOTIFY_STAFF  … 対応スタッフ名（既定「白神さん」）
+ *   INTAKE_NOTIFY_STAFF  … 対応スタッフ名（既定「三上」）
  */
 const logger = require('./logger');
 
@@ -44,7 +44,7 @@ async function notifySignup(info, { fetchFn = fetch } = {}) {
       headers: { 'Content-Type': 'application/json', 'X-Intake-Secret': process.env.INTAKE_NOTIFY_SECRET },
       body: JSON.stringify({
         service: 'Keiro',
-        staff: process.env.INTAKE_NOTIFY_STAFF || '白神さん',
+        staff: process.env.INTAKE_NOTIFY_STAFF || '三上',
         lines: buildLines(info),
       }),
       signal: AbortSignal.timeout(8000),

@@ -17,6 +17,10 @@
  * 環境変数（未設定なら静かに無効。既存の動きは何も変わらない）:
  *   NOTIFY_HUB_URL … 例 https://notify.s-toru.com
  *   NOTIFY_HUB_KEY … ハブの送信APIキー
+ *
+ * 別の公式LINEへ回すお店（2026-12-30 三上様「ムーブアクトの分はしっとるのLINEに混ぜない」）:
+ *   ALT_NOTIFY_TENANTS … 回すお店のID（カンマ区切り）。3つそろったときだけ働く
+ *   ALT_NOTIFY_URL / ALT_NOTIFY_KEY … 送り先の受け口と鍵（/notify と同じ形で受け取る）
  */
 const config = require('./config');
 const logger = require('./logger');
@@ -25,13 +29,21 @@ function enabled() {
   return Boolean(config.notifyHub.url && config.notifyHub.key);
 }
 
-async function call(path, method, body) {
-  const url = config.notifyHub.url.replace(/\/+$/, '') + path;
+/** このお店だけ別の公式LINEへ送るときの送り先。無ければ null（今までどおりハブ）。 */
+function altRoute(tenant) {
+  const url = process.env.ALT_NOTIFY_URL || '';
+  const key = process.env.ALT_NOTIFY_KEY || '';
+  const ids = (process.env.ALT_NOTIFY_TENANTS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  return url && key && ids.includes(tenant.id) ? { url, key } : null;
+}
+
+async function call(path, method, body, route = config.notifyHub) {
+  const url = route.url.replace(/\/+$/, '') + path;
   const res = await fetch(url, {
     method,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: 'Bearer ' + config.notifyHub.key,
+      Authorization: 'Bearer ' + route.key,
     },
     body: body ? JSON.stringify(body) : undefined,
   });
@@ -78,7 +90,7 @@ async function notify(tenant, text, dedupeKey) {
     service: 'keiro',
     text,
     dedupeKey,
-  });
+  }, altRoute(tenant) || undefined);
   if (r.status === 409) {
     // まだ院が連携リンクを開いていない。ハブ側から運営に案内が飛ぶので、ここでは記録だけ。
     logger.info('通知ハブ: この院はまだLINE連携が済んでいない', { tenant_id: tenant.id });
