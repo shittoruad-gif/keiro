@@ -1421,7 +1421,7 @@ document.getElementById('link-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = ev.target, msg = document.getElementById('link-msg');
   try {
-    const r = await api('/links', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: f.name.value.trim(), oa_add_url: f.oa_add_url.value.trim(), media: f.media.value.trim(), campaign: f.campaign.value.trim() }) });
+    const r = await api('/links', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: f.name.value.trim(), oa_add_url: f.oa_add_url.value.trim(), media: f.media.value.trim(), campaign: f.campaign.value.trim(), add_tag: f.add_tag ? f.add_tag.value.trim() : '', greeting_text: f.greeting_text ? f.greeting_text.value.trim() : '' }) });
     msg.className = 'msg ok'; msg.textContent = '作成しました: ' + r.track_url; f.reset(); refresh();
   } catch (e) { msg.className = 'msg err'; msg.textContent = '作成に失敗: ' + e.message; }
 });
@@ -2916,7 +2916,7 @@ function formFieldRow(f) {
   const lab = el('input', { class: 'ff-label', placeholder: '例）気になる症状は？' });
   row.appendChild(el('div', { class: 'field' }, [el('label', { text: '質問文' }), lab]));
   const typ = el('select', { class: 'ff-type' });
-  for (const [v, t] of [['text', '1行の記入'], ['textarea', '長文の記入'], ['select', 'プルダウン選択'], ['radio', 'ボタン選択（1つ）'], ['checkbox', 'チェックボックス（複数選択可）'], ['birthday', '生年月日（回答者の誕生日に自動登録）'], ['qty', '数を選ぶ（商品ごと・選択肢に 1台,2台…）'], ['date', '受け取り日（お休みの日は選べない）']]) typ.appendChild(el('option', { value: v, text: t }));
+  for (const [v, t] of [['text', '1行の記入'], ['textarea', '長文の記入'], ['select', 'プルダウン選択'], ['radio', 'ボタン選択（1つ）'], ['checkbox', 'チェックボックス（複数選択可）'], ['birthday', '生年月日（回答者の誕生日に自動登録）'], ['slot', '予約の時間枠（埋まると自動で満席）'], ['qty', '数を選ぶ（商品ごと・選択肢に 1台,2台…）'], ['date', '受け取り日（お休みの日は選べない）']]) typ.appendChild(el('option', { value: v, text: t }));
   row.appendChild(el('div', { class: 'field' }, [el('label', { text: '答え方' }), typ]));
   const opts = el('input', { class: 'ff-opts', placeholder: exText('form_opts', '選択式のみ・カンマ区切り（例: 肩こり,腰痛,その他）'), 'data-ex': 'form_opts' });
   row.appendChild(el('div', { class: 'field' }, [el('label', { text: '選択肢' }), opts]));
@@ -2925,6 +2925,7 @@ function formFieldRow(f) {
   const del = el('button', { class: 'del', type: 'button', text: '削除' });
   del.addEventListener('click', () => row.remove());
   row.appendChild(el('div', { class: 'field' }, [el('label', { text: ' ' }), del]));
+  typ.addEventListener('change', () => { opts.placeholder = typ.value === 'slot' ? '例）月火木金 9:00 10:00 15:00 / 土 9:00 10:00' : exText('form_opts', '選択式のみ・カンマ区切り（例: 肩こり,腰痛,その他）'); });
   if (f) { lab.value = f.label || ''; typ.value = f.type || 'text'; opts.value = (f.options || []).join(','); req.checked = !!f.required; }
   return row;
 }
@@ -2970,6 +2971,15 @@ async function loadForms() {
       try { await api('/forms/' + f.id, { method: 'DELETE' }); document.getElementById('form-answers').textContent = ''; loadForms(); }
       catch (e) { alert('エラー: ' + e.message); }
     });
+    if ((f.fields || []).some((x) => x.type === 'slot')) { // 時間枠の予約：確定・空き枠の操作はスタッフ用の画面で行う
+      const st = el('button', { class: 'ghost', type: 'button', text: '予約の一覧・空き枠', style: 'font-size:12px;margin-right:4px' });
+      st.addEventListener('click', async () => {
+        const w = window.open('', '_blank');
+        try { const r = await api('/forms/' + f.id + '/staff-link', { method: 'POST' }); if (w) { w.opener = null; w.location.href = r.url; } else location.href = r.url; }
+        catch (e) { if (w) w.close(); alert('エラー: ' + e.message); }
+      });
+      td.appendChild(st);
+    }
     td.appendChild(ans); td.appendChild(del);
     tr.appendChild(td);
     body.appendChild(tr);

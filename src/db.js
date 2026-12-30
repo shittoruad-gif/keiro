@@ -604,6 +604,10 @@ function migrate(db) {
   addCol('friends', 'birthday', 'birthday TEXT');
   // 会話ボット統合: ステップ配信をタグでも対象化（新規/既存の分岐用）
   addCol('step_campaigns', 'audience_tag', 'audience_tag TEXT');
+  // 入口（計測リンク）から入った友だちに付ける目印（2026-12-30 しん整骨院様：症状別の入口で配信を分ける）
+  addCol('links', 'add_tag', 'add_tag TEXT');
+  // この入口から入った方へのあいさつ文（空なら店舗のあいさつ文）。例：店頭のQRは、すでに来院中の方向けの文
+  addCol('links', 'greeting_text', 'greeting_text TEXT');
   // LINE連携ウィザード: Webhook最終受信時刻（接続確認用）
   addCol('tenants', 'webhook_last_at', 'webhook_last_at INTEGER');
   // 無料期間満了の事前通知メール送信済み時刻（重複送信防止）
@@ -909,6 +913,15 @@ function migrate(db) {
   addCol('form_answers', 'paid_at', 'paid_at INTEGER');         // 代済にした時刻（null=代未）
   addCol('form_answers', 'cancelled_at', 'cancelled_at INTEGER'); // キャンセルにした時刻（null=有効）。予約は消さずに残す
   addCol('form_answers', 'picked_up_at', 'picked_up_at INTEGER'); // お渡し当日に「来店済み」にした時刻（null=来店未）
+  // 時間枠の予約（slots.js）：枠の日にち・時刻・お店が確定にした時刻
+  addCol('form_answers', 'slot_ymd', 'slot_ymd TEXT');
+  addCol('form_answers', 'slot_time', 'slot_time TEXT');
+  addCol('form_answers', 'confirmed_at', 'confirmed_at INTEGER');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_form_answers_slot ON form_answers(form_id, slot_ymd)');
+  db.exec(`CREATE TABLE IF NOT EXISTS form_slot_blocks (
+    form_id TEXT NOT NULL, tenant_id TEXT NOT NULL, ymd TEXT NOT NULL,
+    time TEXT NOT NULL,                      -- "9:00"／その日の全部を止めるときは "*"
+    created_at INTEGER NOT NULL, PRIMARY KEY (form_id, ymd, time));`);
   addCol('form_answers', 'submit_key', 'submit_key TEXT');       // 同じ送信の重複を見分ける印（画面ごとの合言葉＋中身の要約）。再読み込みで同じ予約が二重に入らないようにする
   db.exec('CREATE INDEX IF NOT EXISTS idx_form_answers_submit_key ON form_answers(form_id, submit_key)');
   addCol('form_answer_ops', 'device_id', 'device_id TEXT');   // 操作した端末（staff_devices.id）

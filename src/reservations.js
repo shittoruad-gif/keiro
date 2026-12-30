@@ -70,6 +70,7 @@ function listForForm(db, tenantId, formId) {
       try { ans = JSON.parse(a.answers_json || '{}'); } catch { ans = {}; }
       return {
         id: a.id, no: receiptNo(a.id), lineUserId: a.line_user_id, createdAt: a.created_at, paidAt: a.paid_at || null,
+        slotYmd: a.slot_ymd || null, slotTime: a.slot_time || null, confirmedAt: a.confirmed_at || null,
         cancelledAt: a.cancelled_at || null, pickedUpAt: a.picked_up_at || null,
         name: keys.name ? ans[keys.name] || '' : '', phone: keys.phone ? ans[keys.phone] || '' : '',
         date: keys.date ? ans[keys.date] || '' : '', time: keys.time ? ans[keys.time] || '' : '',
@@ -93,12 +94,15 @@ function listForForm(db, tenantId, formId) {
       r.qty = r.items.reduce((a, it) => a + it.qty, 0);
     }
   }
+  const sf = require('./slots').slotField(fields);
+  if (sf) for (const r of rows) { r.date = r.slotYmd ? require('./businessdays').labelOf(r.slotYmd) : ''; r.time = r.slotTime || ''; }
   const changed = {};
   try { for (const c of db.prepare('SELECT answer_id, MAX(changed_at) t FROM form_answer_changes WHERE form_id = ? GROUP BY answer_id').all(formId)) changed[c.answer_id] = c.t; } catch { /* 古いDB */ }
   for (const r of rows) r.changedAt = changed[r.id] || null;
   const sent = require('./payreminder').sentDatesByAnswer(db, formId);
   for (const r of rows) r.remindedDates = sent[r.id] || [];
-  rows.sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time, 'ja') || x.createdAt - y.createdAt);
+  if (sf) { const k = (r) => `${r.slotYmd || '9'} ${(r.slotTime || '').padStart(5, '0')}`; rows.sort((x, y) => k(x).localeCompare(k(y)) || x.createdAt - y.createdAt); }
+  else rows.sort((x, y) => (x.date + x.time).localeCompare(y.date + y.time, 'ja') || x.createdAt - y.createdAt);
   return { form: { ...f, fields }, keys, rows };
 }
 
@@ -169,6 +173,7 @@ function buildPaidText(row) {
 
 /** キャンセルにしたとき、そのお客様にだけ送る文面。 */
 function buildCancelledText(row) {
+  if (row.slotYmd) return require('./slots').cancelledText(row);
   return (
     'ご予約のキャンセルを承りました。\n\n'
     + `受付番号: ${row.no}\n`
@@ -188,7 +193,7 @@ function isClosed(form, now = Date.now()) {
   return Boolean(form && form.closes_at && now >= Number(form.closes_at));
 }
 
-const OP_LABEL = { paid: '代済にした', unpaid: '代未に戻した', cancel: 'キャンセルにした', uncancel: 'キャンセルを取り消した', came: '来店済みにした', notcame: '来店未に戻した', edit: '内容を変更した' };
+const OP_LABEL = { paid: '代済にした', unpaid: '代未に戻した', cancel: 'キャンセルにした', uncancel: 'キャンセルを取り消した', came: '来店済みにした', notcame: '来店未に戻した', edit: '内容を変更した', confirm: '確定にした', slot_close: '満席にした', slot_open: '受付を再開した' };
 
 /** 予約一覧での操作を履歴に残す。失敗しても操作そのものは止めない。 */
 function logOp(db, { tenantId, formId, answerId, action, at, req }) {
@@ -380,6 +385,10 @@ function renderEditPage({ tenantName, form, row, actionBase, error }) {
       if (v && !opts.includes(v)) opts.unshift(v); // 今の値が選択肢から消えていても残す
       return label + `<select name="q${i}">${f.required ? '' : '<option value="">（なし）</option>'}${opts.map((o) => `<option${o === v ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
     }
+    if (f.type === 'slot') { // 今の枠と、空いている枠だけ
+      const free = (form.slot_days || []).map((d) => ({ l: d.label, o: d.times.filter((t) => !t.full).map((t) => `${d.label} ${t.time}`).filter((o) => o !== v) })).filter((d) => d.o.length);
+      return label + `<select name="q${i}">${v ? `<option selected>${esc(v)}</option>` : '<option value="">（なし）</option>'}${free.map((d) => `<optgroup label="${esc(d.l)}">${d.o.map((o) => `<option>${esc(o)}</option>`).join('')}</optgroup>`).join('')}</select>`;
+    }
     if (f.type === 'checkbox') {
       const sel = v.split(/[、,]\s*/).filter(Boolean);
       return label + `<div class="cb">${(f.options || []).map((o) => `<label><input type="checkbox" name="q${i}" value="${esc(o)}"${sel.includes(o) ? ' checked' : ''}> ${esc(o)}</label>`).join('')}</div>`;
@@ -517,6 +526,8 @@ ${row.paidAt ? `<div class="warn">この方は代済です（${fmtTime(row.paidA
  * 予約内容を変更する。変更前の内容は form_answer_changes に残す（あとから確かめられるように）。
  * @returns {{ok:boolean, changed?:string[], row?:object, error?:string}}
  */
+function closedDatesOf(db, tenantId) { const t = db.prepare('SELECT closed_dates FROM tenants WHERE id = ?').get(tenantId); return t && t.closed_dates; }
+
 function applyEdit(db, tenantId, formId, answerId, body, now = Date.now()) {
   const data = listForForm(db, tenantId, formId);
   if (!data) return { ok: false, error: 'フォームが見つかりません' };
@@ -525,6 +536,7 @@ function applyEdit(db, tenantId, formId, answerId, body, now = Date.now()) {
   const before = { ...row.answers };
   const after = { ...row.answers };
   const changed = [];
+  let slot = null;
   data.form.fields.forEach((f, i) => {
     if (f.type === 'birthday') return;
     const key = `q${i}`;
@@ -541,6 +553,10 @@ function applyEdit(db, tenantId, formId, answerId, body, now = Date.now()) {
     }
     if (f.required && !v && f.type !== 'qty') throw Object.assign(new Error(`「${f.label}」は空にできません`), { statusCode: 400 });
     if (String(before[f.label] == null ? '' : before[f.label]) !== v) {
+      if (f.type === 'slot' && v) {
+        slot = require('./slots').resolve(db, { ...data.form, closed_dates: closedDatesOf(db, tenantId) }, f, v, { now, exceptId: answerId });
+        if (slot.full) throw Object.assign(new Error(`${v}は満席です。ほかの日時をお選びください`), { statusCode: 400 });
+      }
       after[f.label] = v;
       changed.push(f.label);
     }
@@ -552,6 +568,7 @@ function applyEdit(db, tenantId, formId, answerId, body, now = Date.now()) {
   if (!changed.length) return { ok: true, changed: [], row };
   const tx = db.transaction(() => {
     db.prepare('UPDATE form_answers SET answers_json = ? WHERE id = ? AND tenant_id = ?').run(JSON.stringify(after), answerId, tenantId);
+    if (slot) db.prepare('UPDATE form_answers SET slot_ymd = ?, slot_time = ? WHERE id = ? AND tenant_id = ?').run(slot.ymd, slot.time, answerId, tenantId);
     db.prepare(`INSERT INTO form_answer_changes (id, tenant_id, form_id, answer_id, before_json, after_json, changed_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)`).run(`fac_${crypto.randomBytes(9).toString('hex')}`, tenantId, formId, answerId, JSON.stringify(before), JSON.stringify(after), now);
   });
@@ -562,6 +579,7 @@ function applyEdit(db, tenantId, formId, answerId, body, now = Date.now()) {
 
 /** 変更後にお客様へ送る文面。 */
 function buildChangedText(row) {
+  if (row.slotYmd) return require('./slots').changedText(row);
   return (
     'ご予約内容を変更いたしました。\n\n'
     + `受付番号: ${row.no}\n`
@@ -573,6 +591,7 @@ function buildChangedText(row) {
 }
 
 module.exports = {
+  closedDatesOf, fmtTime, esc,
   ensureStaffToken, listForForm, summarize, markPaid, unmarkPaid, buildPaidText, isClosed,
   renderStaffPage, renderClosedPage, pickKeys, receiptNo,
   renderEditPage, applyEdit, buildChangedText, isNotOpenYet, qtyOf, itemLinesText,

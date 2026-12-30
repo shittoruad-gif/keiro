@@ -5,6 +5,7 @@
 // 回答者の友だちを自動特定してタグ付与＋スコア加点する。
 const config = require('./config');
 const { newId, verifyToken } = require('./sign');
+const slots = require('./slots');
 const { escapeHtml } = require('./util');
 const friends = require('./friends');
 
@@ -12,7 +13,7 @@ const friends = require('./friends');
 // date = 受け取り日（お店のお休みを除いた営業日だけを選択肢に出す・businessdays.js）2026-10-31
 // menu = 写真のカードを押して選ぶ商品の一覧（商品ごとに写真・説明・サイズと値段）。保存は1つの欄だが、受け付け・一覧・集計では
 //        「商品 サイズ（補足）値段」の qty の欄に展開して扱う（expandFields）。2026-12-05 モンテローザ様 ホールケーキ
-const FIELD_TYPES = new Set(['text', 'textarea', 'select', 'radio', 'checkbox', 'birthday', 'qty', 'date', 'menu']);
+const FIELD_TYPES = new Set(['text', 'textarea', 'select', 'radio', 'checkbox', 'birthday', 'qty', 'date', 'menu', 'slot']);
 const MAX_FIELDS = 20;
 
 function cleanStr(v, n) { return String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n); }
@@ -62,6 +63,10 @@ function normalizeFields(fields) {
       : [];
     const closed = f.closed === true ? { closed: true } : {}; // 受付終了（完売）。前の回答は一覧・集計に残す
     if (type === 'menu') { out.push({ label, type, options: [], required: !!f.required, ...closed, ...normalizeMenu(f) }); continue; }
+    if (type === 'slot') { // 時間枠の予約。1つのフォームに1つだけ
+      if (!out.some((x) => x.type === 'slot')) out.push({ label, type, options: [], required: !!f.required, ...closed, ...slots.normalizeSlot(f) });
+      continue;
+    }
     // 満席（日にち×時間帯）：この欄の選択肢のうち、ある日にちだけ選べなくする。[{date:'12月24日（木）', option:'16:00〜18:00'}]（2026-12-12 モンテローザ様）
     const full = (type === 'radio' || type === 'select') && Array.isArray(f.full)
       ? f.full.map((x) => ({ date: String((x && x.date) || '').trim().slice(0, 40), option: String((x && x.option) || '').trim() }))
@@ -142,6 +147,7 @@ function updateForm(db, tenantId, id, fields) {
 function deleteForm(db, tenantId, id) {
   const tx = db.transaction(() => {
     db.prepare('DELETE FROM form_answers WHERE form_id = ? AND tenant_id = ?').run(id, tenantId);
+    db.prepare('DELETE FROM form_slot_blocks WHERE form_id = ? AND tenant_id = ?').run(id, tenantId);
     db.prepare('DELETE FROM forms WHERE id = ? AND tenant_id = ?').run(id, tenantId);
   });
   tx();
@@ -223,6 +229,7 @@ function renderPublicPage(form, tenantName) {
       const opts = ['<option value="">選択してください</option>'].concat(days.map((d) => `<option>${escapeHtml(d.label)}</option>`)).join('');
       return `${label}<select name="q${i}"${req}>${opts}</select><div class="multi-hint">※ お休みの日は選べません</div>`;
     }
+    if (f.type === 'slot') return slots.renderPublicField(f, i, form.slot_days, escapeHtml);
     if (f.type === 'textarea') return `${label}<textarea name="q${i}"${req} rows="4"></textarea>`;
     if (f.type === 'select') {
       const opts = ['<option value="">選択してください</option>']
@@ -294,10 +301,12 @@ button{display:block;width:100%;margin-top:22px;background:#0f7a6b;color:#fff;bo
 .done{background:#fff;border-radius:16px;padding:40px 18px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.08)}
 .done h2{color:#0f7a6b;margin-bottom:8px}
 .foot{text-align:center;color:#999;font-size:12px;margin:16px 0}
+${ex.some((f) => f.type === 'slot') ? slots.PUBLIC_CSS : ''}
 </style></head><body>
 <h1>${escapeHtml(form.title || form.name)}</h1>
 ${/^https:\/\//.test(form.image_url || '') ? `<img class="hero" src="${escapeHtml(form.image_url)}" alt="">` : ''}
 ${form.description ? `<p class="desc">${escapeHtml(form.description)}</p>` : ''}
+${form.slot_guest ? '<p class="desc">ご予約は、LINEのトークに届いたご予約のリンクから開いてお送りください。</p>' : ''}
 <form method="POST">
 <input type="hidden" name="_k" value="${require('crypto').randomBytes(12).toString('hex')}">
 ${fields}
@@ -321,6 +330,7 @@ function cur(){var e=document.querySelector('[name="'+q+'"]:checked')||document.
 function draw(){var d=cur();box.querySelectorAll('input').forEach(function(x){var off=P.some(function(p){return p.date===d&&p.option===x.value;});
 x.disabled=off;if(off)x.checked=false;x.parentNode.classList.toggle('isfull',off);x.parentNode.querySelector('.fullmk').textContent=off?'（満席）':'';});}
 document.querySelectorAll('[name="'+q+'"]').forEach(function(e){e.addEventListener('change',draw);});window.addEventListener('pageshow',draw);draw();});})();</script>
+${ex.some((f) => f.type === 'slot') ? slots.PUBLIC_JS : ''}
 <script>(function(){var f=document.querySelector('form'),b=f&&f.querySelector('button[type=submit]');if(!b)return;var t=b.textContent;
 f.addEventListener('submit',function(){setTimeout(function(){b.disabled=true;b.textContent='送信中…';},0);});
 window.addEventListener('pageshow',function(){b.disabled=false;b.textContent=t;});})();</script>
@@ -351,6 +361,7 @@ h2{color:#0f7a6b;margin-bottom:10px}</style></head><body>
  */
 function submitAnswer(db, form0, body, uToken) {
   const form = { ...form0, fields: expandFields(form0.fields) };
+  let slot = null;
   const answers = {};
   let birthdayMMDD = null; // 生年月日項目があれば MM-DD を控えて友だちに自動登録
   form.fields.forEach((f, i) => {
@@ -383,6 +394,14 @@ function submitAnswer(db, form0, body, uToken) {
       }
       const chk = bdm.checkDate(v, form.closed_dates);
       if (!chk.ok) throw Object.assign(new Error(chk.error), { statusCode: 400 });
+      answers[f.label] = v;
+      return;
+    }
+    if (f.type === 'slot') {
+      const v = String(body[`q${i}`] || '').trim();
+      if (!v && !f.required) { answers[f.label] = ''; return; }
+      if (!v) throw Object.assign(new Error(`「${f.label}」は必須です`), { statusCode: 400 });
+      slot = slots.resolve(db, form, f, v); // 満席かどうかは、二重の送信を見分けた後で確かめる
       answers[f.label] = v;
       return;
     }
@@ -439,10 +458,11 @@ function submitAnswer(db, form0, body, uToken) {
       AND cancelled_at IS NULL AND created_at >= ? ORDER BY created_at LIMIT 1`).get(form.id, form.tenant_id, lineUserId, json, Date.now() - windowMs);
   }
   if (dup) return { ok: true, duplicate: true, line_user_id: lineUserId, answers, answer_id: dup.id, receipt_no: receiptNo(dup.id) };
+  if (slot) slots.assertBookable(db, form, slot, lineUserId);
   const answerId = newId('fa');
   db.prepare(
-    `INSERT INTO form_answers (id, form_id, tenant_id, line_user_id, answers_json, created_at, submit_key) VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).run(answerId, form.id, form.tenant_id, lineUserId, json, Date.now(), submitKey);
+    `INSERT INTO form_answers (id, form_id, tenant_id, line_user_id, answers_json, created_at, submit_key, slot_ymd, slot_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(answerId, form.id, form.tenant_id, lineUserId, json, Date.now(), submitKey, slot ? slot.ymd : null, slot ? slot.time : null);
   if (lineUserId) {
     friends.addScore(db, form.tenant_id, lineUserId, 5);
     if (birthdayMMDD) {

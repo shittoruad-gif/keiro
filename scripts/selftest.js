@@ -949,6 +949,81 @@ console.log('— 友だち管理 / 配信 / 自動応答 —');
 });
 
 
+  await check('時間枠の予約: 曜日別の枠・自動の満席・お店の停止・確定・変更・取り消し・他店は触れない', async () => {
+  const db = freshDb();
+  const slots = require('../src/slots'); const bd = require('../src/businessdays'); const rsv = require('../src/reservations');
+  const { createApp } = require('../src/app');
+  assert.deepStrictEqual(slots.parseHours('月火 9:00 10:00 / 土 9:00'), { 1: ['9:00', '10:00'], 2: ['9:00', '10:00'], 6: ['9:00'] });
+  const n0 = slots.normalizeSlot({ options: ['月 9:00 25:00 9:00 <b>'] }); assert.deepStrictEqual(n0.hours, { 1: ['9:00'] }, '時刻でない物は捨てる');
+  const hours = {}; for (let d = 1; d <= 6; d++) if (d !== 3) hours[d] = d === 6 ? ['9:00', '12:00'] : ['9:00', '19:00'];
+  const f = forms.createForm(db, TENANT, { name: 'yoyaku', title: 'ご予約', fields: [{ label: 'お名前', type: 'text', required: true }, { label: 'ご希望の日時', type: 'slot', required: true, hours }] });
+  const F = () => ({ ...forms.getForm(db, TENANT, f.id), closed_dates: db.prepare('SELECT closed_dates c FROM tenants WHERE id=?').get(TENANT).c });
+  const field = slots.slotField(F().fields); const days = slots.openDays(db, F(), field);
+  assert.ok(days.length > 20 && days.every((d) => !/（[日水]）/.test(d.label)), '水・日は出さない');
+  assert.deepStrictEqual(days.find((d) => /（土）/.test(d.label)).times.map((t) => t.time), ['9:00', '12:00'], '土曜は別の時間');
+  const U = (u) => signToken(require('../src/config').secret, { t: TENANT, u, iat: Date.now() });
+  const D = days[0]; const v = `${D.label} 9:00`;
+  const put = (u, val, name = u) => forms.submitAnswer(db, F(), { q0: name, q1: val }, u ? U(u) : null);
+  assert.throws(() => put(null, v, '山田'), /LINEのトーク/, 'LINEのお相手が分からない送信は受けない');
+  assert.throws(() => put('Ua', `${D.label} 3:00`), /選べない日時/); assert.throws(() => put('Ua', ''), /必須/);
+  const a = put('Ua', v); assert.strictEqual(put('Ua', v).duplicate, true, '二度押しは満席の知らせではなく、前の受付を返す');
+  assert.throws(() => put('Ub', v), /満席/, '埋まった枠は自動で満席');
+  slots.setBlock(db, F(), { ymd: D.ymd, time: '19:00', close: true }); assert.throws(() => put('Ub', `${D.label} 19:00`), /満席/, 'お店が止めた枠');
+  slots.setBlock(db, F(), { ymd: days[1].ymd, time: '*', close: true }); assert.throws(() => put('Ub', `${days[1].label} 9:00`), /満席/, 'その日を全部止める');
+  put('Ua', `${days[2].label} 9:00`); put('Ua', `${days[3].label} 9:00`); assert.throws(() => put('Ua', `${days[4].label} 9:00`), /3件まで/);
+  assert.throws(() => rsv.applyEdit(db, TENANT, f.id, a.answer_id, { q0: 'Ua', q1: `${days[2].label} 9:00` }), /満席/, '変更でも満席の枠へは移せない');
+  assert.strictEqual(rsv.applyEdit(db, TENANT, f.id, a.answer_id, { q0: 'Ua', q1: `${days[5].label} 9:00` }).row.slotYmd, days[5].ymd);
+  const b = put('Ub', v); assert.ok(b.answer_id, '移して空いた枠は、ほかの方が取れる');
+  db.prepare("UPDATE tenants SET line_channel_access_token='tok', closed_dates=? WHERE id=?").run(JSON.stringify([]), TENANT);
+  const line = require('../src/line'); const saved = line.pushMessage; const sent = [];
+  line.pushMessage = async (tk, uid, text) => { sent.push({ uid, text }); return { ok: true }; };
+  const server = createApp(db).listen(0);
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`; const tok = rsv.ensureStaffToken(db, TENANT);
+    const S = `${base}/staff/${tok}/forms/${f.id}`; const form = (o) => ({ method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded', cookie: ck }, body: new URLSearchParams(o).toString() });
+    let ck = ''; await fetch(`${S}/slots`, form({ ymd: days[6].ymd, time: '9:00', close: '1' }));
+    assert.strictEqual(slots.openDays(db, F(), field)[6].times[0].blocked, false, '登録していない端末からは変えられない');
+    ck = (await fetch(`${base}/staff/${tok}/device`, form({ name: '受付' }))).headers.get('set-cookie').split(';')[0];
+    await fetch(`${S}/slots`, form({ ymd: days[6].ymd, time: '9:00', close: '1' })); assert.strictEqual(slots.openDays(db, F(), field)[6].times[0].blocked, true);
+    sent.length = 0;
+    await Promise.all([0, 1].map(() => fetch(`${S}/answers/${b.answer_id}/confirm`, form({}))));
+    assert.strictEqual(sent.length, 1, '確定の知らせは1通だけ'); assert.ok(sent[0].uid === 'Ub' && sent[0].text.includes(v));
+    await fetch(`${S}/answers/${b.answer_id}/cancel`, form({ notify: '1' })); assert.ok(/キャンセル/.test(sent[1].text) && !/受け取り/.test(sent[1].text));
+    put('Uc', v, '<img src=x>'); await fetch(`${S}/answers/${b.answer_id}/uncancel`, form({}));
+    assert.ok(db.prepare('SELECT cancelled_at c FROM form_answers WHERE id=?').get(b.answer_id).c, '埋まった枠へは戻せない');
+    const html = await (await fetch(S, { headers: { cookie: ck } })).text();
+    assert.ok(html.includes('空き枠') && !html.includes('代済') && !html.includes('<img src=x>') && html.includes('&lt;img'), 'お店の画面・入力は文字として出す');
+    assert.strictEqual((await fetch(`${base}/staff/wrong/forms/${f.id}/slots`, form({ ymd: D.ymd, time: '9:00' }))).status, 404);
+    db.prepare("INSERT INTO tenants (id, name, email, password_hash, webhook_token, staff_token, created_at) SELECT 'tnt_x','x','x@example.com',password_hash,'whx','stfx',created_at FROM tenants WHERE id=?").run(TENANT);
+    ck = (await fetch(`${base}/staff/stfx/device`, form({ name: '他店' }))).headers.get('set-cookie').split(';')[0];
+    assert.strictEqual((await fetch(`${base}/staff/stfx/forms/${f.id}/answers/${a.answer_id}/confirm`, form({}))).status, 404, '他店の鍵では確定できない');
+    assert.strictEqual((await fetch(`${base}/staff/stfx/forms/${f.id}/slots`, form({ ymd: D.ymd, time: '9:00', close: '' }))).status, 404, '他店の鍵では枠を変えられない');
+    const pub = await (await fetch(`${base}/f/${f.id}`)).text(); assert.ok(pub.includes('リンクから開いて'));
+    assert.ok(!(await (await fetch(`${base}/f/${f.id}?u=${encodeURIComponent(U('Ub'))}`)).text()).includes('リンクから開いて'));
+  } finally { server.close(); line.pushMessage = saved; }
+});
+
+  await check('計測リンク: 入口の目印を付け、その目印向けの配信を1回だけ始める（計測だけの店は始めない・他店の入口では付けない）', () => {
+  const db = freshDb();
+  const friendsMod = require('../src/friends');
+  for (const u of ['Ulink1', 'Ulink2', 'Ulink3']) friendsMod.upsertFollow(db, { tenantId: TENANT, lineUserId: u });
+  db.prepare("INSERT INTO links (id, tenant_id, name, oa_add_url, media, add_tag, created_at) VALUES ('lnk_tag', ?, '産後のページ', 'https://lin.ee/x', 'web', '興味：産後', ?)").run(TENANT, Date.now());
+  const link = db.prepare("SELECT * FROM links WHERE id='lnk_tag'").get();
+  const c = steps.createCampaign(db, TENANT, { name: '産後', audienceTag: '興味：産後', active: true });
+  steps.setSteps(db, TENANT, c.id, [{ delay_minutes: 1440, text: 'a' }]);
+  const tagsOf = (u) => db.prepare('SELECT tags FROM friends WHERE tenant_id=? AND line_user_id=?').get(TENANT, u).tags || '';
+  const enr = (u) => db.prepare('SELECT COUNT(*) n FROM step_enrollments WHERE tenant_id=? AND line_user_id=?').get(TENANT, u).n;
+  assert.strictEqual(friendsMod.applyLinkTag(db, { tenantId: TENANT, lineUserId: 'Ulink1', link }), true);
+  assert.strictEqual(tagsOf('Ulink1'), '興味：産後'); assert.strictEqual(enr('Ulink1'), 1);
+  assert.strictEqual(friendsMod.applyLinkTag(db, { tenantId: TENANT, lineUserId: 'Ulink1', link }), false, '2回目は付け直さない');
+  assert.strictEqual(steps.enrollByTag(db, { tenantId: TENANT, lineUserId: 'Ulink1', tag: '興味：産後' }), 0, '同じ質問のボタンを押しても配信は重ならない');
+  assert.strictEqual(friendsMod.applyLinkTag(db, { tenantId: TENANT, lineUserId: 'Ulink2', link, enroll: false }), true);
+  assert.strictEqual(enr('Ulink2'), 0, '計測だけの店では配信を始めない');
+  assert.strictEqual(friendsMod.applyLinkTag(db, { tenantId: TENANT, lineUserId: 'Ulink3', link: { ...link, tenant_id: 'tnt_other' } }), false);
+  assert.strictEqual(friendsMod.applyLinkTag(db, { tenantId: TENANT, lineUserId: 'Ulink3', link: { ...link, add_tag: null } }), false);
+  assert.strictEqual(tagsOf('Ulink3'), '');
+});
+
 console.log('— リッチメニュー —');
 
 // 33) テンプレのセルがサイズ内に収まる

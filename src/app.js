@@ -906,10 +906,15 @@ ${body}
   app.get('/staff-device/stop', limiter, (req, res) => stopPage(req, res, false));
   app.post('/staff-device/stop', limiter, (req, res) => stopPage(req, res, true));
 
+  const slots = require('./slots');
   function staffCtx(req) {
     const t = db.prepare('SELECT * FROM tenants WHERE staff_token = ?').get(String(req.params.token || ''));
     if (!t || !req.params.token) return null;
     const data = require('./reservations').listForForm(db, t.id, req.params.formId);
+    if (data) { // 時間枠の予約（slots.js）
+      data.slot = slots.slotField(data.form.fields);
+      data.form.closed_dates = t.closed_dates;
+    }
     return data ? { t, data } : null;
   }
   app.get('/staff/:token/forms/:formId', limiter, (req, res) => {
@@ -923,13 +928,55 @@ ${body}
       : req.query.cancelled ? `${String(req.query.cancelled).slice(0, 12)} をキャンセルにしました。${req.query.n === '1' ? 'お客様にLINEでお知らせしました。' : 'お客様へのLINEのお知らせはしていません。'}`
       : req.query.uncancelled ? `${String(req.query.uncancelled).slice(0, 12)} のキャンセルを取り消して、ご予約に戻しました。`
       : req.query.came ? `${String(req.query.came).slice(0, 12)} を来店済みにしました。`
-      : req.query.notcame ? `${String(req.query.notcame).slice(0, 12)} を来店未に戻しました。` : '';
+      : req.query.notcame ? `${String(req.query.notcame).slice(0, 12)} を来店未に戻しました。`
+      : req.query.confirmed ? `${String(req.query.confirmed).slice(0, 12)} を確定しました。${req.query.n === '1' ? 'お客様にLINEでお知らせしました。' : 'お客様へのLINEのお知らせは送れていません。お店から直接お伝えください。'}`
+      : req.query.slotfull ? `${String(req.query.slotfull).slice(0, 12)} の時間は、ほかのご予約で埋まっているため、戻せませんでした。`
+      : req.query.slot ? (req.query.slot === 'close' ? 'お客様の画面で、満席にしました。' : '受付を再開しました。') : '';
+    if (ctx.data.slot) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      const base = `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}`;
+      return res.send(slots.renderStaffPage({ tenantName: ctx.t.name, form: ctx.data.form, field: ctx.data.slot, rows: ctx.data.rows,
+        days: slots.markAllBlocked(db, ctx.data.form.id, slots.openDays(db, ctx.data.form, ctx.data.slot)), base, notice, day: String(req.query.d || ''),
+        today: require('./businessdays').ymdOf(Date.now()), showAll: req.query.all === '1', ops: rsv.listOps(db, ctx.t.id, req.params.formId), me: req.staffDevice || null,
+        deviceUrl: `/staff/${encodeURIComponent(req.params.token)}/device?back=${encodeURIComponent(base)}`, esc: rsv.esc, fmtTime: rsv.fmtTime }));
+    }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
     res.send(rsv.renderStaffPage({ tenantName: ctx.t.name, form: ctx.data.form, rows: ctx.data.rows, ops: rsv.listOps(db, ctx.t.id, req.params.formId),
       me: req.staffDevice || null, devices: sdev.list(db, ctx.t.id),
       deviceUrl: `/staff/${encodeURIComponent(req.params.token)}/device?back=${encodeURIComponent(`/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}`)}`,
       actionBase: `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}`, notice }));
+  });
+  // 時間枠の予約：枠を止める・開ける
+  app.post('/staff/:token/forms/:formId/slots', limiter, express.urlencoded({ extended: false, limit: '8kb' }), (req, res) => {
+    const ctx = staffCtx(req);
+    if (!ctx || !ctx.data.slot) return res.status(404).send('ページが見つかりません');
+    const b = req.body || {}; const close = b.close === '1';
+    if (slots.setBlock(db, ctx.data.form, { ymd: b.ymd, time: b.time, close })) {
+      require('./reservations').logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: `${b.ymd} ${b.time}`, action: close ? 'slot_close' : 'slot_open', req });
+    }
+    res.redirect(303, `${`/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}`}?d=${encodeURIComponent(String(b.ymd || ''))}&slot=${close ? 'close' : 'open'}`);
+  });
+  // 時間枠の予約：確定にして、お客様へLINEで知らせる（二度押しでは二度送らない）
+  app.post('/staff/:token/forms/:formId/answers/:answerId/confirm', limiter, async (req, res) => {
+    const ctx = staffCtx(req);
+    const row = ctx && ctx.data.slot && ctx.data.rows.find((r) => r.id === req.params.answerId);
+    if (!row || !row.slotYmd) return res.status(404).send('ご予約が見つかりません');
+    const base = `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}`;
+    const now = Date.now();
+    const hit = db.prepare('UPDATE form_answers SET confirmed_at = ? WHERE id = ? AND tenant_id = ? AND confirmed_at IS NULL AND cancelled_at IS NULL').run(now, row.id, ctx.t.id).changes;
+    if (!hit) return res.redirect(303, base);
+    require('./reservations').logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'confirm', at: now, req });
+    let sent = 0;
+    try {
+      const token = tenantmod.resolveSettings(ctx.t).line.channelAccessToken;
+      if (token && row.lineUserId) {
+        const r = await require('./line').pushMessage(token, row.lineUserId, slots.confirmedText(ctx.data.slot, row));
+        if (r && r.ok !== false) sent = 1;
+        else logger.warn('slot confirm push failed', { tenant_id: ctx.t.id, http_status: r && r.http_status });
+      }
+    } catch (e) { logger.warn('slot confirm error', { err: String((e && e.message) || e) }); }
+    res.redirect(303, `${base}?confirmed=${encodeURIComponent(row.no)}&n=${sent}`);
   });
   // 「代済にする」の確かめ画面（押したらすぐ確定しない。お名前・内容・合計を出してから）
   app.get('/staff/:token/forms/:formId/answers/:answerId/paid', limiter, (req, res) => {
@@ -1043,6 +1090,10 @@ ${body}
     if (!ctx) return res.status(404).send('ページが見つかりません');
     const row = ctx.data.rows.find((r) => r.id === req.params.answerId);
     if (!row) return res.status(404).send('ご予約が見つかりません');
+    if (ctx.data.slot && row.slotYmd && row.cancelledAt) { // 空いた枠に、ほかの方が入っていたら戻せない
+      const n = db.prepare('SELECT COUNT(*) n FROM form_answers WHERE form_id = ? AND slot_ymd = ? AND slot_time = ? AND cancelled_at IS NULL').get(ctx.data.form.id, row.slotYmd, row.slotTime).n;
+      if (n >= ctx.data.slot.capacity) return res.redirect(303, `${`/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}`}?slotfull=${encodeURIComponent(row.no)}`);
+    }
     if (require('./reservations').unmarkCancelled(db, ctx.t.id, row.id) && row.cancelledAt) {
       require('./reservations').logOp(db, { tenantId: ctx.t.id, formId: req.params.formId, answerId: row.id, action: 'uncancel', req });
       watch.raiseLater(db, { tenantId: ctx.t.id, kind: 'undo', key: `undo:uncancel:${row.id}:${row.cancelledAt}`, title: 'キャンセルが取り消されました（押し間違いの可能性）',
@@ -1059,6 +1110,7 @@ ${body}
     if (!row) return res.status(404).send('ご予約が見つかりません');
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
+    if (ctx.data.slot) ctx.data.form.slot_days = slots.openDays(db, ctx.data.form, ctx.data.slot, { exceptId: row.id });
     res.send(require('./reservations').renderEditPage({ tenantName: ctx.t.name, form: ctx.data.form, row,
       actionBase: `/staff/${encodeURIComponent(req.params.token)}/forms/${encodeURIComponent(req.params.formId)}` }));
   });
@@ -1073,6 +1125,7 @@ ${body}
     try {
       result = rsv.applyEdit(db, ctx.t.id, req.params.formId, req.params.answerId, req.body || {});
     } catch (e) {
+      if (ctx.data.slot) ctx.data.form.slot_days = slots.openDays(db, ctx.data.form, ctx.data.slot, { exceptId: row0.id });
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       return res.status(e.statusCode || 500).send(rsv.renderEditPage({ tenantName: ctx.t.name, form: ctx.data.form, row: row0, actionBase: base, error: String(e.message || e) }));
     }
@@ -1115,6 +1168,12 @@ ${body}
     const form = { ...f, fields: JSON.parse(f.fields_json || '[]'), closed_dates: off && off.closed_dates };
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store'); // 選べる日は日ごとに変わる
+    const sf = slots.slotField(form.fields);
+    if (sf) {
+      form.slot_days = slots.openDays(db, form, sf);
+      const p = req.query.u ? require('./sign').verifyToken(config.secret, String(req.query.u), 365 * 24 * 3600) : null;
+      form.slot_guest = !(p && p.t === f.tenant_id && p.u);
+    }
     res.send(forms.renderPublicPage(form, tenant && tenant.name));
   });
   app.post('/f/:formId', limiter, formSubmitLimiter, express.urlencoded({ extended: false, limit: '64kb' }), (req, res) => {
@@ -1886,6 +1945,8 @@ ${body}
             const link = click ? db.prepare('SELECT * FROM links WHERE id = ?').get(click.link_id) : null;
             try { friends.setSource(db, { tenantId: tenant.id, lineUserId, media: link && link.media, linkId: link && link.id }); }
             catch (e) { logger.error('friend setSource error', { err: String((e && e.message) || e) }); }
+            try { friends.applyLinkTag(db, { tenantId: tenant.id, lineUserId, link, enroll: false }); }
+            catch (e) { logger.error('link tag error', { err: String((e && e.message) || e) }); }
             dispatchPostbacks(db, { tenant, settings, follow, click, link, ip: null, ua: null, eventSourceUrl: `${config.baseUrl}/webhook` })
               .catch((e) => logger.error('silent postback dispatch error', { err: String((e && e.message) || e) }));
           }
@@ -1910,6 +1971,8 @@ ${body}
             try { friends.addScore(db, tenant.id, lineUserId, 3); } catch (e) { /* noop */ }
             try { friends.setSource(db, { tenantId: tenant.id, lineUserId, media: link && link.media, linkId: link && link.id }); }
             catch (e) { logger.error('friend setSource error', { err: String((e && e.message) || e) }); }
+            try { friends.applyLinkTag(db, { tenantId: tenant.id, lineUserId, link }); }
+            catch (e) { logger.error('link tag error', { err: String((e && e.message) || e) }); }
             if (link && link.media) {
               try { steps.enrollFriend(db, { tenantId: tenant.id, lineUserId, media: link.media }); }
               catch (e) { logger.error('step enroll (media) error', { err: String((e && e.message) || e) }); }
@@ -1934,10 +1997,13 @@ ${body}
         if (quiz) pendingDiagIntro.push({ userId: lineUserId, quiz });
       } catch (e) { logger.error('diag follow lookup error', { err: String((e && e.message) || e) }); }
 
+      let entryGreeting = null;
+      try { const l = db.prepare('SELECT l.greeting_text g FROM follows f JOIN clicks c ON c.id = f.click_id JOIN links l ON l.id = c.link_id WHERE f.id = ? AND l.tenant_id = ?').get(followId, tenant.id); entryGreeting = (l && l.g) || null; }
+      catch (e) { logger.error('entry greeting error', { err: String((e && e.message) || e) }); }
       const token = signToken(config.secret, { fid: followId, uid: lineUserId, iat: Date.now() });
       // 挨拶に載せるリンクは短縮（長い署名トークンをそのまま見せない）。/s/→/claim?t= に302で戻る。
       const claimUrl = require('./shorturl').shorten(db, tenant.id, `${config.baseUrl}/claim?t=${encodeURIComponent(token)}`);
-      if (ev.replyToken) pendingReplies.push({ replyToken: ev.replyToken, claimUrl, followId, lineUserId });
+      if (ev.replyToken) pendingReplies.push({ replyToken: ev.replyToken, claimUrl, followId, lineUserId, greeting: entryGreeting });
     }
 
     res.status(200).end();
@@ -1981,7 +2047,7 @@ ${body}
       }).catch(() => {})));
       for (const r of pendingReplies) {
         // 店舗別あいさつ文は差し込み（{name}/{url:ID}/{coupon}/{form:ID}）を友だち別に展開してから送る
-        let greet = tenant.greeting_text;
+        let greet = r.greeting || tenant.greeting_text;
         try {
           if (greet && templating.hasPersonalization(greet)) {
             greet = templating.renderMessage(greet, { tenantId: tenant.id, lineUserId: r.lineUserId, displayName: nameOf(r.lineUserId), db });
@@ -2038,6 +2104,8 @@ ${body}
       try { friends.addScore(db, follow.tenant_id, follow.line_user_id, 3); } catch (e) { /* noop */ }
       try { friends.setSource(db, { tenantId: follow.tenant_id, lineUserId: follow.line_user_id, media: link && link.media, linkId: link && link.id }); }
       catch (e) { logger.error('friend setSource error', { err: String((e && e.message) || e) }); }
+      try { friends.applyLinkTag(db, { tenantId: follow.tenant_id, lineUserId: follow.line_user_id, link }); }
+      catch (e) { logger.error('link tag error', { err: String((e && e.message) || e) }); }
       // 流入経路（媒体）別のステップ配信に追加登録
       if (link && link.media) {
         try { steps.enrollFriend(db, { tenantId: follow.tenant_id, lineUserId: follow.line_user_id, media: link.media }); }
@@ -2229,11 +2297,11 @@ ${body}
     }
     const id = newId('lnk');
     db.prepare(
-      `INSERT INTO links (id, tenant_id, name, oa_add_url, media, campaign, creative, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO links (id, tenant_id, name, oa_add_url, media, campaign, creative, add_tag, greeting_text, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(id, req.tenant.id, String(b.name), String(b.oa_add_url),
-      b.media ? String(b.media) : null, b.campaign ? String(b.campaign) : null, b.creative ? String(b.creative) : null, Date.now());
-    res.status(201).json({ id, track_url: `${config.baseUrl}/c/${id}` });
+      b.media ? String(b.media) : null, b.campaign ? String(b.campaign) : null, b.creative ? String(b.creative) : null, friends.cleanTag(b.add_tag), String(b.greeting_text || '').trim().slice(0, 2000) || null, Date.now());
+    res.status(201).json({ id, track_url: `${config.baseUrl}/c/${id}`, add_tag: friends.cleanTag(b.add_tag) });
   });
 
   // 計測リンクのQRコードPNG（チラシ・店頭POP用にその場で発行）

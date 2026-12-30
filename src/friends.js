@@ -30,6 +30,27 @@ function setSource(db, { tenantId, lineUserId, media, linkId }) {
   ).run(media || null, linkId || null, tenantId, lineUserId);
 }
 
+/** 目印の形をそろえる（40文字まで・カンマは区切りに使うので外す）。空なら null */
+const cleanTag = (t) => String(t || '').replace(/[,\n\r]/g, '').trim().slice(0, 40) || null;
+
+/**
+ * 入口（計測リンク）に「付ける目印」があれば友だちに付け、その目印向けのステップ配信へ登録する。
+ * enroll:false は計測だけの店（silent_mode）用。目印は付けるが、配信は始めない。
+ * @returns {boolean} 新しく付けたら true
+ */
+function applyLinkTag(db, { tenantId, lineUserId, link, enroll = true }) {
+  const tag = link && link.tenant_id === tenantId ? cleanTag(link.add_tag) : null;
+  if (!tag || !lineUserId) return false;
+  const fr = db.prepare('SELECT id, tags FROM friends WHERE tenant_id=? AND line_user_id=?').get(tenantId, lineUserId);
+  if (!fr) return false;
+  const set = new Set(String(fr.tags || '').split(',').map((s) => s.trim()).filter(Boolean));
+  if (set.has(tag)) return false;
+  set.add(tag);
+  setTags(db, tenantId, fr.id, Array.from(set));
+  if (enroll) require('./steps').enrollByTag(db, { tenantId, lineUserId, tag });
+  return true;
+}
+
 function markBlocked(db, tenantId, lineUserId) {
   db.prepare("UPDATE friends SET status='blocked', last_event_at=? WHERE tenant_id=? AND line_user_id=?")
     .run(Date.now(), tenantId, lineUserId);
@@ -187,6 +208,7 @@ async function pushToFriend(db, tenant, friendId, text) {
 }
 
 module.exports = {
+  applyLinkTag, cleanTag,
   upsertFollow, setSource, markBlocked, setTags, counts, listFriends, getRecipients, pushToFriend,
   setMemo, setFields, addScore, exportCsv,
   listSegments, createSegment, deleteSegment, segmentRecipients,
